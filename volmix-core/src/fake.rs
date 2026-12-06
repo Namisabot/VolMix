@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::dsp::{self, Route, RAMP_STEP};
-use crate::fx::{self, AppFx, Control, Effect, FxConfig, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
+use crate::fx::{self, AppFx, Control, Effect, FxConfig, Health, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
 use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
 use crate::mixer::{Backend, FxStatus, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
 use crate::setting::{self, Output, Setting, Store};
@@ -104,6 +104,7 @@ struct FakeControl {
     id: String,
     tweaks: Arc<AtomicU32>,
     windows: Arc<Mutex<Vec<String>>>,
+    sick: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Control for FakeControl {
@@ -113,6 +114,10 @@ impl Control for FakeControl {
     fn open_window(&self, title: &str) -> Result<(), String> {
         self.windows.lock().unwrap().push(title.to_string());
         Ok(())
+    }
+    fn health(&self) -> Health {
+        let broken = self.sick.lock().unwrap().contains(&self.id);
+        Health { broken, detail: if broken { "render error -1".into() } else { "fine".into() } }
     }
 }
 
@@ -125,6 +130,9 @@ impl TapHandle for FakeTap {
     }
     fn set_gain(&self, gain: f32) {
         self.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+    fn describe(&self) -> String {
+        format!("(fake, {} Hz)", self.chain.with(|c| c.sample_rate()))
     }
 }
 
@@ -148,6 +156,8 @@ pub struct FakeBackend {
     pub plugins: Vec<PluginInfo>,
     /// Plugins, die sich nicht laden lassen
     pub broken_plugins: HashSet<String>,
+    /// Geladene Plugins, die melden, dass sie nicht funktionieren
+    pub sick_plugins: Arc<Mutex<HashSet<String>>>,
     /// Mit welchen gespeicherten Einstellungen Plugins geladen wurden (Kennung, Zustand)
     pub loads: Vec<(String, Option<String>)>,
     /// Dreht die Einstellungen aller Plugins weiter (siehe `FakeControl`)
@@ -179,6 +189,7 @@ impl FakeBackend {
             fail_all: false,
             plugins: PLUGINS.iter().map(|(id, name, maker, _)| PluginInfo { id: id.to_string(), name: name.to_string(), maker: maker.to_string() }).collect(),
             broken_plugins: HashSet::new(),
+            sick_plugins: Arc::new(Mutex::new(HashSet::new())),
             loads: Vec::new(),
             tweaks: Arc::new(AtomicU32::new(0)),
             windows: Arc::new(Mutex::new(Vec::new())),
@@ -302,7 +313,7 @@ impl Backend for FakeBackend {
             return Err("Absicht: Test-Fehler".into());
         }
         if !self.output_uids().iter().any(|u| u == output_uid) {
-            return Err(format!("Gerät {output_uid} fehlt"));
+            return Err("Absicht: Gerät fehlt".into());
         }
         self.live.fetch_add(1, Ordering::SeqCst);
         // Der Kopfhörer läuft mit einer anderen Abtastrate.
@@ -329,7 +340,12 @@ impl Backend for FakeBackend {
         self.live_fx.fetch_add(1, Ordering::SeqCst);
         Ok(Loaded {
             effect: Box::new(FakeEffect { factor, live: self.live_fx.clone() }),
-            control: Box::new(FakeControl { id: slot.id.clone(), tweaks: self.tweaks.clone(), windows: self.windows.clone() }),
+            control: Box::new(FakeControl {
+                id: slot.id.clone(),
+                tweaks: self.tweaks.clone(),
+                windows: self.windows.clone(),
+                sick: self.sick_plugins.clone(),
+            }),
         })
     }
 
@@ -659,8 +675,8 @@ impl World {
             }
             Op::FxSystem(b) => {
                 let p = Self::plugin_id(b >> 3);
-                match b % 7 {
-                    0 | 1 => self.mixer.set_remember_plugins(b % 7 == 0),
+                match b % 8 {
+                    0 | 1 => self.mixer.set_remember_plugins(b % 8 == 0),
                     2 => {
                         self.mixer.backend_mut().plugins.retain(|x| x.id != p);
                         self.mixer.plugins(true);
@@ -677,6 +693,12 @@ impl World {
                     }
                     5 => {
                         self.mixer.backend().tweaks.fetch_add(1, Ordering::Relaxed);
+                    }
+                    6 => {
+                        let mut sick = self.mixer.backend().sick_plugins.lock().unwrap();
+                        if !sick.remove(&p) {
+                            sick.insert(p);
+                        }
                     }
                     _ => {
                         let on = !self.mixer.store().fx().enabled.contains(&p);
@@ -738,12 +760,15 @@ impl World {
                 return Err(format!("{}: Plugin-Liste zu lang oder doppelt", a.key));
             }
             let loaded = m.loaded_plugins(&a.key);
+            let sick = b.sick_plugins.lock().unwrap().clone();
             for f in &a.fx {
                 let installed = b.plugins.iter().any(|p| p.id == f.id);
+                let is_loaded = loaded.contains(&f.id.as_str());
                 let ok = match f.status {
-                    FxStatus::Ok => loaded.contains(&f.id.as_str()),
+                    FxStatus::Ok => is_loaded && !sick.contains(&f.id),
                     FxStatus::Missing => !installed,
-                    FxStatus::Failed | FxStatus::Loading => installed && !loaded.contains(&f.id.as_str()),
+                    FxStatus::Failed => installed && (!is_loaded || sick.contains(&f.id)),
+                    FxStatus::Loading => installed && !is_loaded,
                 };
                 if !ok {
                     return Err(format!("{}: {} als {:?} gemeldet", a.key, f.id, f.status));
@@ -810,6 +835,13 @@ impl World {
                 return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
             }
         }
+        // Der Fehlerbericht nennt jede App, an der VolMix etwas ändert.
+        let report = m.diagnostics();
+        for g in m.groups() {
+            if (m.tap(&g.key).is_some() || m.store().fx().app(&g.key).is_some()) && !report.contains(&format!("({})", g.key)) {
+                return Err(format!("{}: fehlt im Fehlerbericht", g.key));
+            }
+        }
         // Ohne „merken“ hat nur eine laufende App Plugins.
         if !m.store().fx().remember
             && let Some(k) = m.store().fx().apps.keys().find(|k| !m.groups().iter().any(|g| &g.key == *k))
@@ -856,6 +888,7 @@ impl World {
         self.mixer.backend_mut().fail_all = false;
         self.mixer.backend_mut().failing.clear();
         self.mixer.backend_mut().broken_plugins.clear();
+        self.mixer.backend().sick_plugins.lock().unwrap().clear();
         self.apply(Op::FxSystem(3))?; // alle Plugins wieder da, neu suchen
         for _ in 0..45 {
             self.apply(Op::Tick(1))?;

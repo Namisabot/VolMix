@@ -82,4 +82,8 @@ impl TapHandle for AppTap {
     fn set_gain(&self, gain: f32) {
         self.shared.set_gain(gain);
     }
+
+    fn describe(&self) -> String {
+        AppTap::describe(self)
+    }
 }

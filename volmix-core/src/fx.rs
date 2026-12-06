@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, TryLockError};
 
 use serde::Serialize;
@@ -243,6 +244,16 @@ pub trait Effect: Send {
     }
 }
 
+/// Wie es einem geladenen Plugin geht (für die Anzeige und den Fehlerbericht).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Health {
+    /// Lässt es sich nicht einstellen, oder schlägt seine Rechnung fehl? Dann läuft der
+    /// Ton unverändert an ihm vorbei.
+    pub broken: bool,
+    /// Einzelheiten für den Fehlerbericht (Englisch).
+    pub detail: String,
+}
+
 /// Dasselbe Plugin von außen bedient (nicht im Audio-Thread): Einstellungen sichern,
 /// Fenster öffnen. Fällt es weg, schließt sich sein Fenster.
 pub trait Control: Send {
@@ -250,6 +261,10 @@ pub trait Control: Send {
     fn state(&self) -> Option<String>;
     /// Fenster des Plugins zeigen. Kehrt sofort zurück; das Fenster erscheint kurz danach.
     fn open_window(&self, title: &str) -> Result<(), String>;
+    /// Wie es dem Plugin gerade geht. Muss schnell sein (wird oft gefragt).
+    fn health(&self) -> Health {
+        Health::default()
+    }
 }
 
 /// Ein frisch geladenes Plugin: der Teil für den Ton und der Teil für die Bedienung.
@@ -358,6 +373,17 @@ impl Chain {
     }
 }
 
+/// Zähler einer Kette für den Fehlerbericht.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChainStats {
+    /// Puffer, die durch die Kette kamen.
+    pub calls: u64,
+    /// Davon mit laufenden Plugins.
+    pub with_plugins: u64,
+    /// Davon ohne Plugins, weil die Kette gerade geändert wurde.
+    pub busy: u64,
+}
+
 /// Die Kette, geteilt zwischen Mixer und Audio-Thread.
 ///
 /// Der Audio-Thread wartet nie: Ist die Kette gerade gesperrt (der Mixer ändert sie),
@@ -366,6 +392,9 @@ impl Chain {
 #[derive(Default)]
 pub struct SharedChain {
     inner: Mutex<Chain>,
+    calls: AtomicU64,
+    with_plugins: AtomicU64,
+    busy: AtomicU64,
 }
 
 impl fmt::Debug for SharedChain {
@@ -391,21 +420,35 @@ impl SharedChain {
         });
     }
 
+    /// Zähler für den Fehlerbericht.
+    pub fn stats(&self) -> ChainStats {
+        ChainStats {
+            calls: self.calls.load(Ordering::Relaxed),
+            with_plugins: self.with_plugins.load(Ordering::Relaxed),
+            busy: self.busy.load(Ordering::Relaxed),
+        }
+    }
+
     /// Im Audio-Thread: wie [`dsp::render_all`], aber mit den Plugins dazwischen.
     pub fn render_all<'a, 'b, I, O>(&self, inputs: I, outputs: O, skip_in: usize, route: Route, start: f32, target: f32) -> f32
     where
         I: IntoIterator<Item = (&'a [f32], usize)> + Clone,
         O: IntoIterator<Item = (&'b mut [f32], usize)>,
     {
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let mut guard = match self.inner.try_lock() {
             Ok(g) => g,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => return dsp::render_all(inputs, outputs, skip_in, route, start, target),
+            Err(TryLockError::WouldBlock) => {
+                self.busy.fetch_add(1, Ordering::Relaxed);
+                return dsp::render_all(inputs, outputs, skip_in, route, start, target);
+            }
         };
         if !guard.active() {
             drop(guard);
             return dsp::render_all(inputs, outputs, skip_in, route, start, target);
         }
+        self.with_plugins.fetch_add(1, Ordering::Relaxed);
         let (tap_l, tap_r) = dsp::tap_pair(inputs, skip_in);
         let frames = guard.run(tap_l, tap_r);
         let l = ChanRef::new(&guard.left[..frames], 1, 0);
@@ -601,5 +644,24 @@ mod tests {
         render(&shared, &long, 1, &mut out);
         assert!(out[..MAX_BUFFER * 2].iter().all(|&x| x == 0.5));
         assert!(out[MAX_BUFFER * 2..].iter().all(|&x| x == 0.0), "ohne Quelle still");
+        // Zähler für den Fehlerbericht
+        assert_eq!(shared.stats(), ChainStats { calls: 9, with_plugins: 4, busy: 1 });
+        assert_eq!(format!("{shared:?}"), "SharedChain");
+    }
+
+    #[test]
+    fn health_by_default() {
+        struct Plain;
+        impl Control for Plain {
+            fn state(&self) -> Option<String> {
+                None
+            }
+            fn open_window(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let p = Plain;
+        assert_eq!(p.health(), Health::default());
+        assert!(!p.health().broken && p.state().is_none() && p.open_window("x").is_ok());
     }
 }

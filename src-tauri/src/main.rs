@@ -6,9 +6,10 @@ mod update;
 mod view;
 
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -17,6 +18,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{ActivationPolicy, AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState, PluginList};
 use volmix_core::i18n::{self, Lang};
+use volmix_core::{journal, report};
 
 struct AppState {
     mixer: Arc<Mutex<Mixer>>,
@@ -89,6 +91,7 @@ pub fn audio_busy(app: &AppHandle) -> bool {
 /// VolMix beenden: Umleitungen entfernen, Einstellungen speichern, dann schließen.
 /// Läuft im Hintergrund und hat eine Notbremse, damit das Beenden nie hängen bleibt.
 fn quit_app(app: &AppHandle) {
+    log::info!("quit");
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::spawn(|| {
@@ -363,6 +366,61 @@ async fn get_texts() -> Result<Texts, String> {
     Ok(Texts { lang, texts: lang.texts(), langs })
 }
 
+/// Ordner für das Protokoll und Fehlerberichte (~/Library/Logs/VolMix).
+fn log_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join("Library").join("Logs").join("VolMix"))
+}
+
+/// macOS-Version, z. B. „26.6“.
+fn macos_version() -> String {
+    std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "?".into())
+}
+
+/// Knopf „Fehlerbericht exportieren“: Textdatei im Protokoll-Ordner speichern und im
+/// Finder zeigen. Gibt den Dateinamen zurück.
+#[tauri::command]
+async fn export_report(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let failed = |e: &dyn std::fmt::Display| i18n::text("error.report", &[("detail", &e.to_string())]);
+    let mixer = lock(&state.mixer).diagnostics();
+    let json = |v: serde_json::Result<String>| v.unwrap_or_default();
+    let settings = format!(
+        "language: {} (system: {})\nview: {}\nupdates: {}\nstart at login: {}",
+        i18n::current().code(),
+        view::system_languages().join(", "),
+        json(serde_json::to_string(&*lock_view(&state))),
+        json(serde_json::to_string(&app.state::<update::Updates>().status())),
+        json(serde_json::to_string(&login::state())),
+    );
+    let version = app.package_info().version.to_string();
+    let os = macos_version();
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
+    let about = report::About {
+        version: &version,
+        commit: option_env!("VOLMIX_COMMIT"),
+        os: &os,
+        arch: std::env::consts::ARCH,
+        home: home.as_deref(),
+    };
+    let log = journal::global().map(|j| j.tail(report::LOG_LINES)).unwrap_or_default();
+    let now = SystemTime::now();
+    let text = report::build(&about, now, &[("Mixer", mixer), ("Settings", settings)], &log);
+    let dir = log_dir().ok_or_else(|| failed(&"no home folder"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| failed(&e))?;
+    let name = report::file_name(now);
+    let path = dir.join(&name);
+    std::fs::write(&path, text).map_err(|e| failed(&e))?;
+    log::info!("bug report saved");
+    // Im Finder zeigen, damit man die Datei gleich weitergeben kann.
+    let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).status();
+    Ok(name)
+}
+
 #[tauri::command]
 async fn get_login_item() -> Result<login::LoginState, String> {
     Ok(login::state())
@@ -402,6 +460,16 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
 }
 
 fn main() {
+    // Protokoll zuerst, damit auch der Start darin steht (für den Fehlerbericht).
+    journal::init(log_dir().as_deref());
+    log::info!(
+        "VolMix {} started{} on macOS {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("VOLMIX_COMMIT").filter(|c| !c.is_empty()).map(|c| format!(" (test version {c})")).unwrap_or_default(),
+        macos_version(),
+        std::env::consts::ARCH
+    );
+
     // Nur eine VolMix-Instanz: ältere, noch laufende Kopien werden beendet.
     volmix_audio::instance::quit_older_instances();
 
@@ -480,6 +548,7 @@ fn main() {
             set_view,
             set_glass,
             quit,
+            export_report,
             build_label,
             get_texts,
             set_update_prefs,

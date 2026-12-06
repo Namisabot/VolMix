@@ -13,6 +13,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSError", "NSLocale", "NSString"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 dirs = "7.0.0"
+log = "0.4"
 serde_json = "1"
 volmix-audio = { path = "../volmix-audio" }
 volmix-core = { path = "../volmix-core" }

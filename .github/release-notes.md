@@ -4,6 +4,7 @@
 - **Enable first:** in the **⋯** settings, expand **Plugins**. It lists every effect plugin on your Mac by maker; switch on the ones you want to use. **Search again** („Neu suchen“) finds newly installed plugins.
 - **Add to an app:** click the puzzle piece with the "+" to the left of the eye in an app's bubble and pick a plugin. The app's plugins appear under its slider (**Plugins · N**, collapsible). Click a plugin to open its window, use the power button to turn it off and on, and **×** to remove it.
 - **Remember or not:** **Remember plugins per app** („Plugins pro App merken“) under **Plugins** decides whether VolMix keeps each app's plugins and their settings (default) or only while the app is running.
+- **Bug report:** **Export bug report** („Fehlerbericht exportieren“) right above **Quit VolMix** saves a text file with what VolMix is doing and its recent log, and shows it in the Finder. Handy to pass on when something doesn't work.
 
 If your VolMix is still in German, the steps below give the German labels in brackets.
 

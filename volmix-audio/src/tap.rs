@@ -26,11 +26,22 @@ pub struct Shared {
     target: AtomicU32,
     /// Aktuelle Verstärkung (f32-Bits), nur vom Audio-Thread geschrieben.
     current: AtomicU32,
+    /// Für den Fehlerbericht, vom Audio-Thread geschrieben: Eingangspuffer und -kanäle
+    /// (Puffer << 16 | Kanäle), Frames und lautester Wert des letzten Puffers (f32-Bits).
+    layout: AtomicU32,
+    frames: AtomicU32,
+    peak: AtomicU32,
 }
 
 impl Shared {
     pub fn new(gain: f32) -> Arc<Self> {
-        Arc::new(Self { target: AtomicU32::new(gain.to_bits()), current: AtomicU32::new(gain.to_bits()) })
+        Arc::new(Self {
+            target: AtomicU32::new(gain.to_bits()),
+            current: AtomicU32::new(gain.to_bits()),
+            layout: AtomicU32::new(0),
+            frames: AtomicU32::new(0),
+            peak: AtomicU32::new(0),
+        })
     }
     pub fn set_gain(&self, gain: f32) {
         self.target.store(gain.to_bits(), Ordering::Relaxed);
@@ -56,6 +67,28 @@ pub struct AppTap {
     pub objects: Vec<AudioObjectID>,
     /// UID des Ausgabegeräts, für das der Tap gebaut wurde.
     pub output_uid: String,
+    rate: f64,
+    skip_in: usize,
+    route: Route,
+}
+
+impl AppTap {
+    /// Für den Fehlerbericht (ohne Gerätenamen und -kennungen).
+    pub fn describe(&self) -> String {
+        let sh = &self.shared;
+        let layout = sh.layout.load(Ordering::Relaxed);
+        format!(
+            "({} Hz, input {} buffers / {} channels, device inputs skipped {}, {} frames per buffer, last input peak {:.3}, output channels {}/{})",
+            self.rate,
+            layout >> 16,
+            layout & 0xffff,
+            self.skip_in,
+            sh.frames.load(Ordering::Relaxed),
+            f32::from_bits(sh.peak.load(Ordering::Relaxed)),
+            self.route.out_l + 1,
+            self.route.out_r + 1,
+        )
+    }
 }
 
 // Die Core-Audio-IDs sind einfache Zahlen; der Block wird nur von Core Audio aufgerufen.
@@ -191,6 +224,9 @@ impl AppTap {
             shared,
             objects: objects.to_vec(),
             output_uid,
+            rate,
+            skip_in,
+            route,
         })
     }
 }
@@ -230,6 +266,20 @@ fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
 unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
     let target = f32::from_bits(sh.target.load(Ordering::Relaxed));
     let start = f32::from_bits(sh.current.load(Ordering::Relaxed));
+    // Für den Fehlerbericht: Was kommt an, und wie laut?
+    let (mut channels, mut frames, mut peak) = (0u32, 0u32, 0f32);
+    let ins = unsafe { buffers(input) };
+    for b in ins {
+        channels += b.mNumberChannels;
+        if let Some((p, n)) = samples_ptr(b) {
+            let data = unsafe { std::slice::from_raw_parts(p, n) };
+            frames = frames.max((n / (b.mNumberChannels.max(1) as usize)) as u32);
+            peak = data.iter().fold(peak, |m, x| if x.is_finite() { m.max(x.abs()) } else { m });
+        }
+    }
+    sh.layout.store(((ins.len() as u32).min(0xffff) << 16) | channels.min(0xffff), Ordering::Relaxed);
+    sh.frames.store(frames, Ordering::Relaxed);
+    sh.peak.store(peak.to_bits(), Ordering::Relaxed);
     let inputs = unsafe { buffers(input) }.iter().map(|b| {
         let data: &[f32] = match samples_ptr(b) {
             Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },

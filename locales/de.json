@@ -42,6 +42,9 @@
   "settings.loginApproveHint": "Öffnet Systemeinstellungen > Anmeldeobjekte",
   "settings.loginMoveFirst": "Zuerst in den Ordner „Programme“ ziehen",
   "settings.quit": "VolMix beenden",
+  "settings.report": "Fehlerbericht exportieren",
+  "settings.reportHint": "Speichert eine Textdatei, die du weitergeben kannst, und zeigt sie im Finder",
+  "settings.reportSaved": "Gespeichert, im Finder gezeigt",
   "settings.testVersion": "Testversion {commit}",
 
   "look.title": "Darstellung",
@@ -108,5 +111,6 @@
   "error.moveToApplications": "Bitte VolMix zuerst in den Ordner „Programme“ ziehen und von dort öffnen.",
   "error.pluginLoad": "„{name}“ ließ sich nicht laden.",
   "error.pluginGone": "Dieses Plugin ist nicht mehr in der Liste.",
+  "error.report": "Der Fehlerbericht ließ sich nicht speichern ({detail}).",
   "device.unnamed": "Gerät {id}"
 }

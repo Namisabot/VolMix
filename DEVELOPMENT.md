@@ -46,13 +46,30 @@ adapter per format, so CLAP and VST3 can be added later without changing the res
   and when an app or VolMix quits.
 - `volmix-audio/src/plugin.rs`: the Audio Unit adapter. Finds effects with
   `AVAudioUnitComponentManager` (Apple silicon only), loads them with
-  `AUAudioUnit`, renders stereo 32-bit float through the `renderBlock`, saves
+  `AUAudioUnit`, renders stereo 32-bit float through the `renderBlock` (the input bus
+  must be enabled before `allocateRenderResources`, otherwise many units, Apple's
+  included, never pull their input and answer `kAudioUnitErr_NoConnection`), saves
   `fullState` as a binary property list in Base64, and shows the plugin's own view (or
   `AUGenericViewController`) in a window.
 
 A new format needs an adapter like `plugin.rs` that returns `PluginInfo` from a scan
 and `Loaded { effect, control }` for a `Slot`; the backend sends each id to the right
 adapter by its prefix.
+
+## Log and bug report
+
+- `volmix-core/src/journal.rs`: the log. Messages come through the `log` crate
+  (`log::info!`, `log::warn!`); VolMix's own from "info", other crates' only warnings
+  and errors, and panics too. They go to `~/Library/Logs/VolMix/volmix.log` (512 KB,
+  then it becomes `volmix.old.log`) and the last lines stay in memory. Never log from
+  the audio thread: there, plugins and taps only count in atomics, which the report
+  reads.
+- `volmix-core/src/report.rs` builds the text of **Export bug report**;
+  `Mixer::diagnostics` adds the mixer part (only apps VolMix changes, routing and chain
+  counters, each plugin's `Health`). No device names or uids, the home folder becomes
+  `~`.
+- A plugin adapter reports problems through `Control::health()`: `broken` turns the
+  plugin red in the interface, `detail` goes into the report.
 
 ## Building it yourself
 

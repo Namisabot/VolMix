@@ -4075,6 +4075,7 @@ name = "volmix"
 version = "0.8.0"
 dependencies = [
  "dirs",
+ "log",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -4098,6 +4099,7 @@ dependencies = [
  "dirs",
  "dispatch2",
  "libc",
+ "log",
  "objc2",
  "objc2-app-kit",
  "objc2-audio-toolbox",
@@ -4116,6 +4118,7 @@ dependencies = [
 name = "volmix-core"
 version = "0.8.0"
 dependencies = [
+ "log",
  "semver",
  "serde",
  "serde_json",

@@ -8,13 +8,14 @@ use std::cell::{RefCell, UnsafeCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, DispatchTime};
+use log::{info, warn};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, msg_send};
@@ -30,7 +31,7 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSPoint, NSPropertyListFormat, NSPropertyListMutabilityOptions, NSPropertyListSerialization,
     NSRect, NSSize, NSString,
 };
-use volmix_core::fx::{Control, Effect, Loaded, PluginInfo, Slot};
+use volmix_core::fx::{Control, Effect, Health, Loaded, PluginInfo, Slot};
 
 /// Mach-O-Kennung für Apple-Silicon-Code: Plugins nur für Intel-Macs bleiben weg.
 const CPU_TYPE_ARM64: isize = 0x0100_000C;
@@ -38,6 +39,10 @@ const CPU_TYPE_ARM64: isize = 0x0100_000C;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fehlercode „kein Eingang“ (kAudioUnitErr_NoConnection).
 const NO_CONNECTION: i32 = -10876;
+/// Eigener Fehlercode: Die Audio Unit hat keinen Ausgabepuffer zurückgegeben.
+const NO_OUTPUT: i32 = -1;
+/// Liefert ein Plugin so lange keine Oberfläche, zeigt VolMix allgemeine Regler.
+const VIEW_TIMEOUT: Duration = Duration::from_secs(3);
 
 // ---------- Kennungen ----------
 
@@ -86,6 +91,7 @@ pub fn scan() -> Vec<PluginInfo> {
     autoreleasepool(|_| {
         let mgr = unsafe { AVAudioUnitComponentManager::sharedAudioUnitComponentManager() };
         let mut found = Vec::new();
+        let mut intel = 0;
         for ty in [kAudioUnitType_Effect, kAudioUnitType_MusicEffect] {
             let desc = AudioComponentDescription {
                 componentType: ty,
@@ -97,6 +103,7 @@ pub fn scan() -> Vec<PluginInfo> {
             for c in unsafe { mgr.componentsMatchingDescription(desc) }.iter() {
                 let archs = unsafe { c.availableArchitectures() };
                 if archs.count() > 0 && !archs.iter().any(|n| n.integerValue() == CPU_TYPE_ARM64) {
+                    intel += 1;
                     continue;
                 }
                 let d = unsafe { c.audioComponentDescription() };
@@ -105,6 +112,7 @@ pub fn scan() -> Vec<PluginInfo> {
                 found.push(PluginInfo { id: id_of(&d), name, maker });
             }
         }
+        info!("audio units: {} effects, {intel} skipped (Intel only)", found.len());
         found
     })
 }
@@ -129,6 +137,7 @@ fn describe(err: *mut NSError) -> String {
 /// aufrufen: macOS meldet das Ergebnis eventuell dort.
 pub fn load(slot: &Slot) -> Result<Loaded, String> {
     let desc = parse_id(&slot.id).ok_or_else(|| format!("{}: keine Audio Unit", slot.id))?;
+    let started = Instant::now();
     let (tx, rx) = mpsc::sync_channel::<Result<SendAu, String>>(1);
     let done = RcBlock::new(move |au: *mut AUAudioUnit, err: *mut NSError| {
         let r = unsafe { Retained::retain(au) }.map(SendAu).ok_or_else(|| describe(err));
@@ -142,10 +151,43 @@ pub fn load(slot: &Slot) -> Result<Loaded, String> {
         )
     };
     let au = rx.recv_timeout(LOAD_TIMEOUT).map_err(|_| "Zeitüberschreitung beim Laden".to_string())??;
-    if let Some(state) = &slot.state {
-        autoreleasepool(|_| restore_state(&au.0, state));
-    }
-    Ok(Loaded { effect: Box::new(AuEffect::new(au.clone())), control: Box::new(AuControl::new(au)) })
+    let restored = match &slot.state {
+        Some(state) => autoreleasepool(|_| restore_state(&au.0, state)),
+        None => false,
+    };
+    let class = {
+        let obj: &AnyObject = &au.0;
+        obj.class().name().to_string_lossy().into_owned()
+    };
+    info!(
+        "audio unit {} loaded in {} ms ({class}, settings restored: {restored})",
+        slot.id,
+        started.elapsed().as_millis()
+    );
+    let stats = Arc::new(Stats { id: slot.id.clone(), ..Stats::default() });
+    Ok(Loaded { effect: Box::new(AuEffect::new(au.clone(), stats.clone())), control: Box::new(AuControl::new(au, stats)) })
+}
+
+/// Was ein Plugin erlebt, für Anzeige und Fehlerbericht. Die Zähler schreibt der
+/// Audio-Thread (ohne Sperre).
+#[derive(Default)]
+struct Stats {
+    id: String,
+    /// Abtastrate, für die es eingestellt ist (Bits eines f64; 0: nicht eingestellt)
+    rate: AtomicU64,
+    /// Warum es sich nicht einstellen ließ (nie im Audio-Thread geschrieben)
+    not_ready: Mutex<Option<String>>,
+    /// Gerechnete Puffer, davon mit Fehler
+    blocks: AtomicU64,
+    errors: AtomicU64,
+    /// Erster und letzter Fehlercode (0: keiner)
+    first_error: AtomicI32,
+    last: AtomicI32,
+    /// Wie oft die Audio Unit ihren Eingang abgeholt hat, davon von einem anderen Bus
+    pulls: AtomicU64,
+    other_bus: AtomicU64,
+    /// Welche Oberfläche das Fenster zeigt
+    view: Mutex<&'static str>,
 }
 
 // ---------- Einstellungen ----------
@@ -159,8 +201,8 @@ fn save_state(au: &AUAudioUnit) -> Option<String> {
     Some(base64::engine::general_purpose::STANDARD.encode(data.to_vec()))
 }
 
-fn restore_state(au: &AUAudioUnit, state: &str) {
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(state) else { return };
+fn restore_state(au: &AUAudioUnit, state: &str) -> bool {
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(state) else { return false };
     let data = NSData::with_bytes(&bytes);
     let Ok(plist) = (unsafe {
         NSPropertyListSerialization::propertyListWithData_options_format_error(
@@ -169,13 +211,13 @@ fn restore_state(au: &AUAudioUnit, state: &str) {
             ptr::null_mut(),
         )
     }) else {
-        return;
+        return false;
     };
-    if let Ok(dict) = plist.downcast::<NSDictionary>() {
-        // Die Schlüssel von fullState sind Texte.
-        let dict: Retained<NSDictionary<NSString, AnyObject>> = unsafe { Retained::cast_unchecked(dict) };
-        unsafe { au.setFullState(Some(&dict)) };
-    }
+    let Ok(dict) = plist.downcast::<NSDictionary>() else { return false };
+    // Die Schlüssel von fullState sind Texte.
+    let dict: Retained<NSDictionary<NSString, AnyObject>> = unsafe { Retained::cast_unchecked(dict) };
+    unsafe { au.setFullState(Some(&dict)) };
+    true
 }
 
 // ---------- Ton ----------
@@ -207,6 +249,7 @@ type RenderBlock = dyn Fn(
 /// Der Tonteil einer Audio Unit: Stereo, getrennte Kanäle, 32-Bit-Gleitkomma.
 struct AuEffect {
     au: SendAu,
+    stats: Arc<Stats>,
     render: Option<RcBlock<RenderBlock>>,
     pull: RcBlock<PullBlock>,
     input: Box<UnsafeCell<Input>>,
@@ -222,9 +265,10 @@ struct AuEffect {
 unsafe impl Send for AuEffect {}
 
 impl AuEffect {
-    fn new(au: SendAu) -> Self {
+    fn new(au: SendAu, stats: Arc<Stats>) -> Self {
         let input = Box::new(UnsafeCell::new(Input { left: ptr::null(), right: ptr::null(), frames: 0 }));
         let at = input.get() as usize;
+        let seen = stats.clone();
         // Die Audio Unit holt sich hiermit den Eingang (im Audio-Thread, ohne Speicher anzufordern).
         let pull = RcBlock::new(
             move |_flags: NonNull<AudioUnitRenderActionFlags>,
@@ -234,7 +278,12 @@ impl AuEffect {
                   list: NonNull<AudioBufferList>|
                   -> i32 {
                 let inp = unsafe { &*(at as *const Input) };
-                if bus != 0 || inp.left.is_null() {
+                seen.pulls.fetch_add(1, Ordering::Relaxed);
+                if bus != 0 {
+                    seen.other_bus.fetch_add(1, Ordering::Relaxed);
+                    return NO_CONNECTION;
+                }
+                if inp.left.is_null() {
                     return NO_CONNECTION;
                 }
                 let n = (frames as usize).min(inp.frames);
@@ -261,6 +310,7 @@ impl AuEffect {
         let empty = AudioBuffer { mNumberChannels: 1, mDataByteSize: 0, mData: ptr::null_mut() };
         Self {
             au,
+            stats,
             render: None,
             pull,
             input,
@@ -281,6 +331,37 @@ fn set_format(bus: &AUAudioUnitBus, format: &AVAudioFormat) -> Result<(), String
 
 impl Effect for AuEffect {
     fn prepare(&mut self, sample_rate: f64, max_frames: usize) -> Result<(), String> {
+        let r = self.try_prepare(sample_rate, max_frames);
+        let s = &self.stats;
+        match &r {
+            Ok(()) => info!("audio unit {} ready at {sample_rate} Hz, latency {:.1} ms", s.id, self.latency * 1000.0),
+            Err(e) => warn!("audio unit {} not ready at {sample_rate} Hz: {e}", s.id),
+        }
+        s.rate.store(if r.is_ok() { sample_rate.to_bits() } else { 0 }, Ordering::Relaxed);
+        s.last.store(0, Ordering::Relaxed);
+        *s.not_ready.lock().unwrap_or_else(|e| e.into_inner()) = r.clone().err();
+        r
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
+        let status = self.render_into(left, right);
+        let s = &self.stats;
+        s.blocks.fetch_add(1, Ordering::Relaxed);
+        s.last.store(status, Ordering::Relaxed);
+        if status != 0 {
+            s.errors.fetch_add(1, Ordering::Relaxed);
+            let _ = s.first_error.compare_exchange(0, status, Ordering::Relaxed, Ordering::Relaxed);
+        }
+        status == 0
+    }
+
+    fn latency(&self) -> f64 {
+        self.latency
+    }
+}
+
+impl AuEffect {
+    fn try_prepare(&mut self, sample_rate: f64, max_frames: usize) -> Result<(), String> {
         self.render = None;
         let au = &self.au.0;
         autoreleasepool(|_| unsafe {
@@ -294,8 +375,17 @@ impl Effect for AuEffect {
             if ins.count() == 0 || outs.count() == 0 {
                 return Err("kein Effekt (ohne Ein- oder Ausgang)".to_string());
             }
-            set_format(&ins.objectAtIndexedSubscript(0), &format)?;
-            set_format(&outs.objectAtIndexedSubscript(0), &format)?;
+            let (input, output) = (ins.objectAtIndexedSubscript(0), outs.objectAtIndexedSubscript(0));
+            // Den Eingang ausdrücklich einschalten, bevor die Audio Unit ihre Puffer anlegt:
+            // Sonst holt sie ihn nie ab und meldet „kein Eingang“ (kAudioUnitErr_NoConnection).
+            // Weitere Eingänge (z. B. Sidechain) bleiben aus.
+            input.setEnabled(true);
+            output.setEnabled(true);
+            for i in 1..ins.count() {
+                ins.objectAtIndexedSubscript(i).setEnabled(false);
+            }
+            set_format(&input, &format)?;
+            set_format(&output, &format)?;
             au.allocateRenderResourcesAndReturnError().map_err(|e| e.localizedDescription().to_string())?;
             self.render = RcBlock::copy(au.renderBlock() as *mut block2::DynBlock<RenderBlock>);
             self.latency = au.latency();
@@ -308,11 +398,12 @@ impl Effect for AuEffect {
         if self.render.is_some() { Ok(()) } else { Err("kein renderBlock".into()) }
     }
 
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
-        let Some(render) = &self.render else { return false };
+    /// Einen Puffer durch die Audio Unit schicken. Gibt ihren Fehlercode zurück (0: gut).
+    fn render_into(&mut self, left: &mut [f32], right: &mut [f32]) -> i32 {
+        let Some(render) = &self.render else { return NO_OUTPUT };
         let n = left.len().min(right.len()).min(self.max_frames);
         if n == 0 {
-            return true;
+            return 0;
         }
         unsafe { *self.input.get() = Input { left: left.as_ptr(), right: right.as_ptr(), frames: n } };
         let bytes = (n * 4) as u32;
@@ -331,23 +422,19 @@ impl Effect for AuEffect {
         self.time.mSampleTime += n as f64;
         unsafe { *self.input.get() = Input { left: ptr::null(), right: ptr::null(), frames: 0 } };
         if status != 0 {
-            return false;
+            return status;
         }
         // Das Ergebnis kann auch in den Eingangspuffern liegen (Rechnung an Ort und Stelle).
         let count = (self.out.count as usize).min(2);
         for (i, dst) in [left, right].into_iter().enumerate() {
             let b = &self.out.buffers[i.min(count.saturating_sub(1))];
             if b.mData.is_null() {
-                return false;
+                return NO_OUTPUT;
             }
             let m = n.min(b.mDataByteSize as usize / 4);
             unsafe { ptr::copy(b.mData as *const f32, dst.as_mut_ptr(), m) };
         }
-        true
-    }
-
-    fn latency(&self) -> f64 {
-        self.latency
+        0
     }
 }
 
@@ -376,12 +463,13 @@ thread_local! {
 /// Der Bedienteil einer Audio Unit: Einstellungen sichern, Fenster zeigen.
 struct AuControl {
     au: SendAu,
+    stats: Arc<Stats>,
     window: u64,
 }
 
 impl AuControl {
-    fn new(au: SendAu) -> Self {
-        Self { au, window: NEXT_WINDOW.fetch_add(1, Ordering::Relaxed) }
+    fn new(au: SendAu, stats: Arc<Stats>) -> Self {
+        Self { au, stats, window: NEXT_WINDOW.fetch_add(1, Ordering::Relaxed) }
     }
 }
 
@@ -391,9 +479,28 @@ impl Control for AuControl {
     }
 
     fn open_window(&self, title: &str) -> Result<(), String> {
-        let (au, id, title) = (self.au.clone(), self.window, title.to_string());
-        DispatchQueue::main().exec_async(move || show_window(au, id, title));
+        let (au, id, title, stats) = (self.au.clone(), self.window, title.to_string(), self.stats.clone());
+        DispatchQueue::main().exec_async(move || show_window(au, id, title, stats));
         Ok(())
+    }
+
+    fn health(&self) -> Health {
+        let s = &self.stats;
+        if let Some(e) = s.not_ready.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Health { broken: true, detail: format!("not ready: {e}") };
+        }
+        let rate = f64::from_bits(s.rate.load(Ordering::Relaxed));
+        let last = s.last.load(Ordering::Relaxed);
+        let detail = format!(
+            "{rate} Hz, buffers {}, input pulls {} (other bus {}), errors {} (first {}, last {last}), window: {}",
+            s.blocks.load(Ordering::Relaxed),
+            s.pulls.load(Ordering::Relaxed),
+            s.other_bus.load(Ordering::Relaxed),
+            s.errors.load(Ordering::Relaxed),
+            s.first_error.load(Ordering::Relaxed),
+            *s.view.lock().unwrap_or_else(|e| e.into_inner()),
+        );
+        Health { broken: last != 0, detail }
     }
 }
 
@@ -415,7 +522,7 @@ unsafe impl Send for SendVc {}
 
 /// Im Haupt-Thread: vorhandenes Fenster nach vorn holen oder die Oberfläche des Plugins
 /// anfordern.
-fn show_window(au: SendAu, id: u64, title: String) {
+fn show_window(au: SendAu, id: u64, title: String, stats: Arc<Stats>) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let existing = WINDOWS.with(|ws| ws.borrow().get(&id).cloned());
     if let Some(w) = existing {
@@ -424,25 +531,38 @@ fn show_window(au: SendAu, id: u64, title: String) {
         NSApplication::sharedApplication(mtm).activate();
         return;
     }
-    let au2 = au.clone();
+    let answered = Arc::new(AtomicBool::new(false));
+    let (au2, title2, stats2, answered2) = (au.clone(), title.clone(), stats.clone(), answered.clone());
     let done = RcBlock::new(move |vc: *mut NSViewController| {
+        answered2.store(true, Ordering::SeqCst);
         let vc = SendVc(unsafe { Retained::retain(vc) });
-        let (au, title) = (au2.clone(), title.clone());
-        DispatchQueue::main().exec_async(move || build_window(au, id, title, vc));
+        let kind = if vc.0.is_some() { "own" } else { "generic (plugin has none)" };
+        let (au, title, stats) = (au2.clone(), title2.clone(), stats2.clone());
+        DispatchQueue::main().exec_async(move || build_window(au, id, title, vc, stats, kind));
     });
     unsafe { au.0.requestViewControllerWithCompletionHandler(&done) };
+    // Antwortet das Plugin nicht, nach kurzer Zeit allgemeine Regler zeigen.
+    if let Ok(when) = DispatchTime::try_from(VIEW_TIMEOUT) {
+        let _ = DispatchQueue::main().after(when, move || {
+            if !answered.load(Ordering::SeqCst) {
+                warn!("audio unit {}: no view after {} s, showing generic controls", stats.id, VIEW_TIMEOUT.as_secs());
+                build_window(au, id, title, SendVc(None), stats, "generic (no answer)");
+            }
+        });
+    }
 }
 
 /// Im Haupt-Thread: Fenster mit der Oberfläche des Plugins bauen. Ohne eigene Oberfläche
 /// zeigt macOS Regler für alle Parameter.
-fn build_window(au: SendAu, id: u64, title: String, vc: SendVc) {
+fn build_window(au: SendAu, id: u64, title: String, vc: SendVc, stats: Arc<Stats>, kind: &'static str) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     if GONE.with(|g| g.borrow().contains(&id)) {
         return;
     }
     if WINDOWS.with(|ws| ws.borrow().contains_key(&id)) {
-        return show_window(au, id, title);
+        return show_window(au, id, title, stats);
     }
+    *stats.view.lock().unwrap_or_else(|e| e.into_inner()) = kind;
     let vc: Retained<NSViewController> = match vc.0 {
         Some(vc) => vc,
         None => {
@@ -478,6 +598,7 @@ fn build_window(au: SendAu, id: u64, title: String, vc: SendVc) {
     window.makeKeyAndOrderFront(None);
     NSApplication::sharedApplication(mtm).activate();
     WINDOWS.with(|ws| ws.borrow_mut().insert(id, window));
+    info!("audio unit {}: window open, {kind} view, {:.0}×{:.0}", stats.id, size.width, size.height);
 }
 
 #[cfg(test)]

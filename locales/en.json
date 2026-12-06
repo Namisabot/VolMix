@@ -42,6 +42,9 @@
   "settings.loginApproveHint": "Opens System Settings > Login Items",
   "settings.loginMoveFirst": "Move it to the Applications folder first",
   "settings.quit": "Quit VolMix",
+  "settings.report": "Export bug report",
+  "settings.reportHint": "Saves a text file you can pass on and shows it in Finder",
+  "settings.reportSaved": "Saved, shown in Finder",
   "settings.testVersion": "Test version {commit}",
 
   "look.title": "Appearance",
@@ -108,5 +111,6 @@
   "error.moveToApplications": "Please move VolMix to the Applications folder first and open it from there.",
   "error.pluginLoad": "“{name}” couldn’t be loaded.",
   "error.pluginGone": "This plugin is no longer in the list.",
+  "error.report": "Could not save the bug report ({detail}).",
   "device.unnamed": "Device {id}"
 }

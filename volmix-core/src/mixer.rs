@@ -4,12 +4,14 @@
 //! lässt er sich mit einer simulierten Umgebung testen (siehe `fake`).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::fx::{Control, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
+use log::{info, warn};
 use crate::grouping::{self, AppGroup, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
 use crate::setting::{Output, Setting, Store};
 
@@ -52,7 +54,7 @@ pub enum FxStatus {
     Loading,
     /// Nicht (mehr) auf dem Mac.
     Missing,
-    /// Ließ sich nicht laden.
+    /// Ließ sich nicht laden oder funktioniert nicht (der Ton geht unverändert vorbei).
     Failed,
 }
 
@@ -100,6 +102,10 @@ pub trait TapHandle {
     /// Das Ausgabegerät, für das sie gebaut wurde.
     fn output_uid(&self) -> &str;
     fn set_gain(&self, gain: f32);
+    /// Einzelheiten für den Fehlerbericht (Englisch, ohne Gerätenamen und -kennungen).
+    fn describe(&self) -> String {
+        String::new()
+    }
 }
 
 /// Alles, was der Mixer vom System braucht.
@@ -145,6 +151,8 @@ struct LoadedFx {
     id: String,
     on: bool,
     control: Box<dyn Control>,
+    /// Zuletzt gemeldet: funktioniert nicht (um Änderungen ins Protokoll zu schreiben).
+    broken: bool,
 }
 
 /// Die laufenden Plugins einer App. Bleibt bestehen, solange die App läuft, damit die
@@ -239,6 +247,7 @@ impl<B: Backend> Mixer<B> {
             loads_allowed: false,
         };
         m.set_plugins(plugins);
+        info!("mixer started, {} plugins found", m.plugins.len());
         m.refresh();
         m.loads_allowed = true;
         m
@@ -298,6 +307,7 @@ impl<B: Backend> Mixer<B> {
             self.sync_fx(&g.key, false);
             self.reconcile(&g, &outs, false);
         }
+        self.watch_health();
         let now = self.backend.now();
         if now.saturating_duration_since(self.states_saved) >= SAVE_STATES_EVERY {
             self.save_plugin_states();
@@ -325,7 +335,9 @@ impl<B: Backend> Mixer<B> {
         // Nichts zu tun: App auf 100 %, auf der Systemausgabe und ohne eingeschaltete
         // Plugins, oder (noch) ohne Ton-Prozess.
         if (setting.is_neutral() && uid == outs.default && !self.fx_running(&g.key)) || g.objects.is_empty() {
-            self.taps.remove(&g.key);
+            if self.taps.remove(&g.key).is_some() {
+                info!("{}: routing off", self.label(&g.key));
+            }
             self.failures.remove(&g.key);
             self.errors.remove(&g.key);
             return;
@@ -352,6 +364,9 @@ impl<B: Backend> Mixer<B> {
         let chain = self.fx.entry(g.key.clone()).or_default().chain.clone();
         match self.backend.create_tap(&g.key, &g.objects, setting.gain(), &uid, &chain) {
             Ok(t) => {
+                let own = if uid == outs.default { "system output" } else { "own output" };
+                let loaded = self.fx.get(&g.key).map_or(0, |rt| rt.loaded.len());
+                info!("{}: routing on ({own}, {loaded} plugins loaded) {}", self.label(&g.key), t.describe());
                 self.taps.insert(g.key.clone(), t);
                 self.failures.remove(&g.key);
                 self.errors.remove(&g.key);
@@ -360,6 +375,7 @@ impl<B: Backend> Mixer<B> {
                 let count = self.failures.get(&g.key).map_or(0, |f| f.count) + 1;
                 self.failures.insert(g.key.clone(), Failure { at: self.backend.now(), count });
                 let name = self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key));
+                warn!("{name}: routing failed ({count}x): {e}");
                 let detail = e.to_string();
                 let text = crate::i18n::text("error.cantControl", &[("name", &name), ("detail", &detail)]);
                 self.errors.insert(g.key.clone(), text);
@@ -513,6 +529,7 @@ impl<B: Backend> Mixer<B> {
         if rescan {
             let found = self.backend.plugins();
             self.set_plugins(found);
+            info!("plugin search: {} found", self.plugins.len());
             for rt in self.fx.values_mut() {
                 rt.failed.clear();
             }
@@ -599,10 +616,15 @@ impl<B: Backend> Mixer<B> {
         self.sync_fx(key, true);
         let app = self.names.get(key).cloned().unwrap_or_else(|| fallback_name(key));
         let title = format!("{} – {app}", slot.name);
-        match self.fx.get(key).and_then(|rt| rt.loaded.iter().find(|l| l.id == id)) {
+        let r = match self.fx.get(key).and_then(|rt| rt.loaded.iter().find(|l| l.id == id)) {
             Some(l) => l.control.open_window(&title),
             None => Err(failed()),
+        };
+        match &r {
+            Ok(()) => info!("{app}: open window of plugin {id}"),
+            Err(e) => warn!("{app}: window of plugin {id} not opened: {e}"),
         }
+        r
     }
 
     /// Einstellungen aller geladenen Plugins sichern (gespeichert wird beim nächsten
@@ -655,6 +677,7 @@ impl<B: Backend> Mixer<B> {
                 continue;
             }
             let gone = rt.loaded.remove(i);
+            info!("{}: plugin {} unloaded", self.label(key), gone.id);
             let state = gone.control.state();
             self.store.update_fx(|c| c.set_state(key, &gone.id, state));
             let effect = rt.chain.with(|c| c.remove(i));
@@ -673,10 +696,12 @@ impl<B: Backend> Mixer<B> {
                 Ok(Loaded { effect, control }) => {
                     let before: HashSet<&str> = want[..n].iter().map(|w| w.id.as_str()).collect();
                     let at = rt.loaded.iter().take_while(|l| before.contains(l.id.as_str())).count();
-                    rt.chain.with(|c| c.insert(at, effect, s.on));
-                    rt.loaded.insert(at, LoadedFx { id: s.id.clone(), on: s.on, control });
+                    let (ready, rate) = rt.chain.with(|c| (c.insert(at, effect, s.on), c.sample_rate()));
+                    info!("{}: plugin {} loaded at {at} (on: {}, ready: {ready} at {rate} Hz)", self.label(key), s.id, s.on);
+                    rt.loaded.insert(at, LoadedFx { id: s.id.clone(), on: s.on, control, broken: false });
                 }
-                Err(_) => {
+                Err(e) => {
+                    warn!("{}: plugin {} could not be loaded: {e}", self.label(key), s.id);
                     rt.failed.insert(s.id.clone());
                 }
             }
@@ -698,12 +723,123 @@ impl<B: Backend> Mixer<B> {
             FxStatus::Missing
         } else if rt.is_some_and(|rt| rt.failed.contains(&slot.id)) {
             FxStatus::Failed
-        } else if rt.is_some_and(|rt| rt.loaded.iter().any(|l| l.id == slot.id)) {
-            FxStatus::Ok
+        } else if let Some(l) = rt.and_then(|rt| rt.loaded.iter().find(|l| l.id == slot.id)) {
+            if l.control.health().broken { FxStatus::Failed } else { FxStatus::Ok }
         } else {
             FxStatus::Loading
         };
         FxInfo { id: slot.id.clone(), name: slot.name.clone(), maker: slot.maker.clone(), on: slot.on, status }
+    }
+
+    /// Name einer App für das Protokoll.
+    fn label(&self, key: &str) -> String {
+        self.names.get(key).cloned().unwrap_or_else(|| fallback_name(key))
+    }
+
+    /// Plugins, die zu funktionieren aufhören (oder wieder gehen), ins Protokoll schreiben.
+    fn watch_health(&mut self) {
+        let mut notes = Vec::new();
+        for (key, rt) in &mut self.fx {
+            for l in &mut rt.loaded {
+                let h = l.control.health();
+                if h.broken != l.broken {
+                    l.broken = h.broken;
+                    notes.push((key.clone(), l.id.clone(), h));
+                }
+            }
+        }
+        for (key, id, h) in notes {
+            let app = self.label(&key);
+            if h.broken {
+                warn!("{app}: plugin {id} does not work: {}", h.detail);
+            } else {
+                info!("{app}: plugin {id} works again");
+            }
+        }
+    }
+
+    /// Zustand für den Fehlerbericht: Einstellungen und alle Apps, an denen VolMix etwas
+    /// ändert (andere nur gezählt). Ohne Gerätenamen und -kennungen.
+    pub fn diagnostics(&self) -> String {
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let fx = self.store.fx();
+        let mut out = String::new();
+        let _ = writeln!(out, "plugins found: {}, enabled: {}", self.plugins.len(), fx.enabled.len());
+        let _ = writeln!(out, "remember plugins: {}, remember outputs: {}", yes(fx.remember), yes(self.store.remember_outputs()));
+        let _ = writeln!(out, "output devices: {}, routings: {}", self.connected.len(), self.taps.len());
+        if let Some(e) = self.errors.get(OUTPUT_ERROR_KEY) {
+            let _ = writeln!(out, "output error: {e}");
+        }
+        let mut quiet = 0;
+        for g in &self.groups {
+            let s = self.store.get(&g.key);
+            let app_fx = fx.app(&g.key);
+            let tap = self.taps.get(&g.key);
+            let own = self.store.output(&g.key);
+            if s.is_neutral() && app_fx.is_none() && tap.is_none() && own.is_none() && !self.errors.contains_key(&g.key) {
+                quiet += 1;
+                continue;
+            }
+            let _ = writeln!(out, "\n### {} ({})", self.label(&g.key), g.key);
+            let own = own.map(|o| if self.connected.contains(&o.uid) { "connected" } else { "not connected" });
+            let _ = writeln!(
+                out,
+                "volume {:.0} %, muted: {}, playing: {}, processes: {}, own output: {}, hidden: {}",
+                s.volume * 100.0,
+                yes(s.muted),
+                yes(g.running_output),
+                g.objects.len(),
+                own.unwrap_or("none"),
+                yes(self.store.is_hidden(&g.key)),
+            );
+            match tap {
+                Some(t) => {
+                    let _ = writeln!(out, "routing: on {}", t.describe());
+                }
+                None => {
+                    let _ = writeln!(out, "routing: off");
+                }
+            }
+            if let Some(f) = self.failures.get(&g.key) {
+                let _ = writeln!(out, "routing failures: {}", f.count);
+            }
+            if let Some(e) = self.errors.get(&g.key) {
+                let _ = writeln!(out, "error: {e}");
+            }
+            let Some(app_fx) = app_fx else { continue };
+            let rt = self.fx.get(&g.key);
+            if let Some(rt) = rt {
+                let st = rt.chain.stats();
+                let (rate, ready): (f64, Vec<bool>) = rt.chain.with(|c| (c.sample_rate(), (0..c.len()).map(|i| c.ready(i)).collect()));
+                let _ = writeln!(
+                    out,
+                    "chain: {} loaded, {rate} Hz, buffers {}, with plugins {}, skipped while changing {}",
+                    rt.loaded.len(),
+                    st.calls,
+                    st.with_plugins,
+                    st.busy
+                );
+                for (i, l) in rt.loaded.iter().enumerate() {
+                    let h = l.control.health();
+                    let _ = writeln!(
+                        out,
+                        "  [{i}] {} on: {}, ready: {}, broken: {} {}",
+                        l.id,
+                        yes(l.on),
+                        yes(ready.get(i).copied().unwrap_or(false)),
+                        yes(h.broken),
+                        h.detail
+                    );
+                }
+            }
+            let _ = writeln!(out, "plugins (list open: {}):", yes(app_fx.open));
+            for slot in &app_fx.chain {
+                let info = self.fx_info(&g.key, slot);
+                let _ = writeln!(out, "  - {} ({}) {} on: {}, status: {:?}", slot.name, slot.maker, slot.id, yes(slot.on), info.status);
+            }
+        }
+        let _ = writeln!(out, "\nother apps (100 %, nothing changed): {quiet}");
+        out
     }
 
     /// Die Plugin-Kette einer App, falls sie eine hat (für Tests).
@@ -884,6 +1020,48 @@ mod tests {
         assert!(m.tap("a.app").is_none());
         assert!(m.apps()[0].output.is_none());
         assert_eq!(m.backend().live_taps(), 0);
+    }
+
+    #[test]
+    fn plugin_health_and_report() {
+        use crate::fake::PLUGINS;
+        let (eq, verb) = (PLUGINS[0].0, PLUGINS[1].0);
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        b.add_app(11, Some("quiet.app"), true, "Quiet");
+        b.add_proc(11, 11, "quiet.app", true);
+        let mut m = mixer(b);
+        assert!(m.add_plugin("a.app", eq) && m.add_plugin("a.app", verb));
+        m.set_plugin_on("a.app", verb, false);
+        let status = |m: &Mixer<FakeBackend>| m.apps().iter().find(|a| a.key == "a.app").unwrap().fx.iter().map(|f| f.status).collect::<Vec<_>>();
+        assert_eq!(status(&m), [FxStatus::Ok, FxStatus::Ok]);
+        // Meldet ein geladenes Plugin, dass es nicht funktioniert: „kaputt“ anzeigen
+        m.backend().sick_plugins.lock().unwrap().insert(eq.to_string());
+        m.refresh();
+        assert_eq!(status(&m), [FxStatus::Failed, FxStatus::Ok]);
+        let report = m.diagnostics();
+        assert!(report.contains("plugins found: 3, enabled: 0\nremember plugins: yes, remember outputs: yes\n"), "{report}");
+        assert!(report.contains("\n### A (a.app)\nvolume 100 %, muted: no, playing: yes, processes: 1, own output: none, hidden: no\n"));
+        assert!(report.contains("routing: on (fake, 48000 Hz)\nchain: 2 loaded, 48000 Hz, buffers 0, with plugins 0, skipped while changing 0\n"));
+        assert!(report.contains(&format!("  [0] {eq} on: yes, ready: yes, broken: yes render error -1\n")));
+        assert!(report.contains(&format!("  [1] {verb} on: no, ready: yes, broken: no fine\n")));
+        assert!(report.contains(&format!("plugins (list open: yes):\n  - EQ (Fake Audio) {eq} on: yes, status: Failed\n")));
+        assert!(!report.contains("Quiet") && report.ends_with("other apps (100 %, nothing changed): 1\n"), "{report}");
+        // Wieder heil
+        m.backend().sick_plugins.lock().unwrap().clear();
+        m.refresh();
+        assert_eq!(status(&m), [FxStatus::Ok, FxStatus::Ok]);
+        // Eigenes Gerät, stumm, Fehler beim Umleiten: steht im Bericht
+        m.backend_mut().devices.push("Kopfhörer".into());
+        m.refresh();
+        m.set_output("quiet.app", Some(Output { uid: "Kopfhörer".into(), name: "Kopfhörer".into() }));
+        assert!(m.diagnostics().contains("own output: connected"));
+        m.backend_mut().devices.clear();
+        m.backend_mut().failing.insert("quiet.app".into());
+        m.set_muted("quiet.app", true);
+        let report = m.diagnostics();
+        assert!(report.contains("### Quiet (quiet.app)\nvolume 100 %, muted: yes, playing: yes, processes: 1, own output: not connected, hidden: no\nrouting: off\nrouting failures: 1\nerror: "), "{report}");
     }
 
     #[test]

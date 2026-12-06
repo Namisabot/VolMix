@@ -176,6 +176,28 @@ moreBtn.addEventListener("click", () => {
 });
 document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
 
+// Fehlerbericht: speichert eine Textdatei und zeigt sie im Finder.
+const reportBtn = document.getElementById("reportBtn");
+const reportDone = document.getElementById("reportDone");
+let reportTimer = 0;
+reportBtn.addEventListener("click", async () => {
+  reportBtn.disabled = true;
+  try {
+    await invoke("export_report");
+    reportDone.textContent = t("settings.reportSaved");
+    reportDone.hidden = false;
+    clearTimeout(reportTimer);
+    reportTimer = setTimeout(() => {
+      reportDone.hidden = true;
+      scheduleGlass();
+    }, 6000);
+  } catch (e) {
+    flashError(String(e));
+  }
+  reportBtn.disabled = false;
+  scheduleGlass();
+});
+
 // ---------- Beim Anmelden starten ----------
 const loginBtn = document.getElementById("loginBtn");
 const loginHint = document.getElementById("loginHint");
@@ -959,6 +981,12 @@ function paintFxPick(r) {
 }
 
 // Gewählte Plugins einer App unter dem Regler (auf- und zuklappbar, wird gemerkt).
+// Die Liste wird nur neu gebaut, wenn sich etwas ändert; r.app ist aber jede Sekunde
+// ein neues Objekt. Die Knöpfe ändern deshalb immer den aktuellen Stand (r.app), nie
+// den vom Zeitpunkt des Bauens.
+function currentFx(r, id) {
+  return (r.app.fx || []).find((x) => x.id === id);
+}
 function paintFx(r) {
   const a = r.app;
   const fx = a.fx || [];
@@ -976,10 +1004,11 @@ function paintFx(r) {
   head.innerHTML = `${ICONS.arrow}<span></span>`;
   head.querySelector("span").textContent = t("plugins.list", { count: fx.length });
   head.addEventListener("click", () => {
-    hold(a.key);
-    a.fx_open = !a.fx_open;
+    const now = r.app;
+    hold(now.key);
+    now.fx_open = !now.fx_open;
     paintFx(r);
-    send("fxopen:" + a.key, "set_plugins_open", { key: a.key, open: a.fx_open });
+    send("fxopen:" + now.key, "set_plugins_open", { key: now.key, open: now.fx_open });
   });
   const items = !a.fx_open ? [] : fx.map((f) => {
     const el = document.createElement("div");
@@ -1003,19 +1032,21 @@ function paintFx(r) {
     power.title = f.on ? t("plugins.turnOff") : t("plugins.turnOn");
     power.setAttribute("aria-label", power.title + ": " + f.name);
     power.addEventListener("click", () => {
-      hold(a.key);
-      f.on = !f.on;
+      const now = currentFx(r, f.id);
+      if (!now) return;
+      hold(r.app.key);
+      now.on = !now.on;
       paintFx(r);
-      send("fxon:" + a.key + "/" + f.id, "set_plugin_on", { key: a.key, id: f.id, on: f.on });
+      send("fxon:" + r.app.key + "/" + f.id, "set_plugin_on", { key: r.app.key, id: f.id, on: now.on });
     });
     const remove = el.querySelector(".remove");
     remove.title = t("plugins.remove");
     remove.setAttribute("aria-label", remove.title + ": " + f.name);
     remove.addEventListener("click", () => {
-      hold(a.key);
-      a.fx = a.fx.filter((x) => x.id !== f.id);
+      hold(r.app.key);
+      r.app.fx = (r.app.fx || []).filter((x) => x.id !== f.id);
       paintFx(r);
-      send("fxdel:" + a.key + "/" + f.id, "remove_plugin", { key: a.key, id: f.id });
+      send("fxdel:" + r.app.key + "/" + f.id, "remove_plugin", { key: r.app.key, id: f.id });
     });
     return el;
   });

@@ -106,6 +106,11 @@ impl Mixer {
         objc2::rc::autoreleasepool(|_| self.inner.remove_plugin(key, id));
     }
 
+    /// Zustand für den Fehlerbericht.
+    pub fn diagnostics(&self) -> String {
+        objc2::rc::autoreleasepool(|_| self.inner.diagnostics())
+    }
+
     pub fn set_plugin_on(&mut self, key: &str, id: &str, on: bool) {
         objc2::rc::autoreleasepool(|_| self.inner.set_plugin_on(key, id, on));
     }

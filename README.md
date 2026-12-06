@@ -100,6 +100,9 @@ AUMatrixReverb, AUDelay and AUPeakLimiter), and plugins from other makers work t
   plugins add a small delay.
 - If a plugin is no longer on your Mac, it stays in the list, greyed out, and comes
   back with its settings once it is installed again.
+- If a plugin can't be loaded or doesn't work, its icon turns red and the sound passes
+  by unchanged. Plugins without a window of their own get one with a slider for every
+  setting.
 - Support for CLAP and VST3 plugins is planned for a later version.
 
 ## Changing the look
@@ -126,6 +129,15 @@ bubble, so you see every change right away.
   **Hidden apps**. A click on a title
   expands or collapses it. At first only **Updates** is open, and VolMix remembers how
   you left them. **Quit VolMix** always stays at the bottom.
+
+## Bug report
+
+If something doesn't work, click **Export bug report** („Fehlerbericht exportieren“) in
+the **⋯** settings, right above **Quit VolMix**. VolMix saves a text file and shows it in
+the Finder, ready to attach to a message or an issue. It lists the version of VolMix and
+macOS, the settings, the apps VolMix changes (volume, output, plugins and whether they
+work) and the recent log. It contains no device names and no file paths, and nothing is
+sent anywhere by itself.
 
 ## Language
 
@@ -170,6 +182,8 @@ the plugins per app and their settings in `plugins.json` (from 0.8.0),
 the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
 and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).
+From 0.8.0, VolMix keeps a short log in `~/Library/Logs/VolMix/volmix.log` (at most
+about 1 MB, older entries are dropped); bug reports are saved next to it.
 
 ## Installing
 
