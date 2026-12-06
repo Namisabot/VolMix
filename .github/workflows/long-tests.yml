@@ -37,7 +37,7 @@ jobs:
       matrix:
         target: [settings_file, audio_render, device_data, app_grouping, mixer_events]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@nightly
 
@@ -50,7 +50,7 @@ jobs:
           tool: cargo-fuzz
 
       - name: Gesammelte Testfälle laden
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
@@ -67,14 +67,14 @@ jobs:
 
       - name: Testfälle aufheben
         if: always()
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: fuzz/corpus/${{ matrix.target }}
           key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
 
       - name: Gefundenen Fehlerfall hochladen
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: fehlerfall-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
@@ -85,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
