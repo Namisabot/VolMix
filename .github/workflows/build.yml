@@ -11,7 +11,8 @@
 #   Release schon, wird die .dmg darin ersetzt. Mit release = false nur als Artifact.
 # - Neuer Tag "v…": bauen und als Release veröffentlichen.
 #
-# Automatische Updates: Ist das Secret TAURI_SIGNING_PRIVATE_KEY gesetzt, entstehen
+# Automatische Updates: Ist das Secret TAURI_SIGNING_PRIVATE_KEY (Umgebung „release“)
+# gesetzt, entstehen
 # zusätzlich das signierte Update (VolMix_aarch64.app.tar.gz) und latest.json, das die
 # App liest. Ohne Secret wird nur die .dmg gebaut.
 name: VolMix bauen
@@ -45,6 +46,11 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
+    # Der Signierschlüssel für Updates liegt als Secret in der Umgebung „release“, die
+    # nur main und Tags „v…“ nutzen dürfen. Pull Requests bekommen ihn nicht.
+    environment:
+      name: ${{ github.event_name != 'pull_request' && 'release' || '' }}
+      deployment: false
     steps:
       - uses: actions/checkout@v7
 

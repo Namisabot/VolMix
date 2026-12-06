@@ -92,7 +92,9 @@ Laden und Installieren in `src-tauri/src/update.rs`.
 
 - **Signatur:** Jedes Update ist mit einem privaten Schlüssel signiert. Der öffentliche
   Schlüssel steht in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), der
-  private nur im GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` (ohne Passwort). Mit
+  private nur im Secret `TAURI_SIGNING_PRIVATE_KEY` (ohne Passwort) der GitHub-Umgebung
+  `release`. Diese Umgebung dürfen nur `main` und Tags `v*` nutzen; Pull Requests
+  bauen ohne Schlüssel. Mit
   `requireSignedVersion` muss die signierte Versionsnummer zur angekündigten passen,
   damit niemand eine alte Version als neue ausgeben kann.
 - **Dateien:** `build.yml` legt an jedes Release und an die Testversion
