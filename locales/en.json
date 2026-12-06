@@ -29,6 +29,7 @@
   "output.notConnected": "not connected",
 
   "settings.title": "Settings",
+  "settings.app": "App settings",
   "settings.hiddenApps": "Hidden apps",
   "settings.showAgain": "Show again",
   "settings.showAgainNamed": "Show {name} again",

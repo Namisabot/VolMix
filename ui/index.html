@@ -13,16 +13,60 @@
   <!-- Einstellungen (über ⋯): eigene Bubble links neben „Ton“ -->
   <aside id="side" hidden>
     <section id="moreList" class="tile glass settings">
-      <!-- Ausgeblendete Apps: eingeklappt, damit die übrigen Einstellungen oben bleiben -->
-      <div id="hiddenSection" class="drawer-section" hidden>
-        <button id="hiddenToggle" class="drawer-label fold" aria-expanded="false" aria-controls="hiddenList">
-          <span data-i18n="settings.hiddenApps"></span>
-          <span id="hiddenCount" class="fold-count"></span>
+      <!-- Aufklappbare Abschnitte, neue Nutzer sehen nur „Aktualisierung“ offen.
+           Reihenfolge (Nami): App-Einstellungen, Aktualisierung, Darstellung, Ausgeblendete Apps. -->
+      <div id="appSection" class="drawer-section">
+        <button id="appToggle" class="drawer-label fold" aria-expanded="false" aria-controls="appBody">
+          <span data-i18n="settings.app"></span>
           <svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <div id="hiddenList" hidden></div>
+        <div id="appBody" class="fold-body" hidden>
+          <!-- Sprache: Systemsprache (Standard) oder fest gewählt -->
+          <button id="langBtn" class="drawer-item" aria-expanded="false" aria-controls="langList">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.7 12h16.6M12 3.7c2.4 2.5 3.5 5.2 3.5 8.3s-1.1 5.8-3.5 8.3M12 3.7C9.6 6.2 8.5 8.9 8.5 12s1.1 5.8 3.5 8.3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+            <span class="item-name" data-i18n="settings.language"></span>
+            <span id="langValue" class="item-value"></span>
+            <span class="updown" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </button>
+          <div id="langList" class="fold-body" hidden></div>
+          <button id="rememberBtn" class="drawer-item" role="switch" aria-checked="true">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>
+            <span class="item-name"><span data-i18n="settings.rememberOutputs"></span><span class="item-hint" data-i18n="settings.rememberOutputsHint"></span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="item-name"><span data-i18n="settings.login"></span><span id="loginHint" class="item-hint" hidden></span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+        </div>
       </div>
-      <!-- Darstellung und Aktualisierung: aufklappbar, neue Nutzer sehen nur „Aktualisierung“ offen -->
+      <div id="updateSection" class="drawer-section">
+        <button id="updateToggle" class="drawer-label fold" aria-expanded="true" aria-controls="updateBody">
+          <span data-i18n="update.title"></span>
+          <svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div id="updateBody" class="fold-body">
+          <button id="autoUpdBtn" class="drawer-item" role="switch" aria-checked="false">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="item-name" data-i18n="update.auto"></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button id="installNowBtn" class="drawer-item sub" role="switch" aria-checked="false" hidden>
+            <span class="item-name"><span data-i18n="update.installNow"></span><span class="item-hint" data-i18n="update.installNowHint"></span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button id="snapshotsBtn" class="drawer-item" role="switch" aria-checked="false">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.6 17.3a2 2 0 0 0 1.7 3.2h9.4a2 2 0 0 0 1.7-3.2l-4.9-8.6V3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+            <span class="item-name" data-i18n="update.snapshots"></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <div class="update-row">
+            <span id="updText" class="update-text"></span>
+            <button id="updBtn" class="mini-btn"></button>
+          </div>
+        </div>
+      </div>
       <div id="viewSection" class="drawer-section">
         <button id="lookToggle" class="drawer-label fold" aria-expanded="false" aria-controls="lookBody">
           <span data-i18n="look.title"></span>
@@ -65,50 +109,15 @@
           </div>
         </div>
       </div>
-      <div id="updateSection" class="drawer-section">
-        <button id="updateToggle" class="drawer-label fold" aria-expanded="true" aria-controls="updateBody">
-          <span data-i18n="update.title"></span>
+      <!-- Ausgeblendete Apps: nur da, wenn es welche gibt -->
+      <div id="hiddenSection" class="drawer-section" hidden>
+        <button id="hiddenToggle" class="drawer-label fold" aria-expanded="false" aria-controls="hiddenList">
+          <span data-i18n="settings.hiddenApps"></span>
+          <span id="hiddenCount" class="fold-count"></span>
           <svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <div id="updateBody" class="fold-body">
-          <button id="autoUpdBtn" class="drawer-item" role="switch" aria-checked="false">
-            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="item-name" data-i18n="update.auto"></span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <button id="installNowBtn" class="drawer-item sub" role="switch" aria-checked="false" hidden>
-            <span class="item-name"><span data-i18n="update.installNow"></span><span class="item-hint" data-i18n="update.installNowHint"></span></span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <button id="snapshotsBtn" class="drawer-item" role="switch" aria-checked="false">
-            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.6 17.3a2 2 0 0 0 1.7 3.2h9.4a2 2 0 0 0 1.7-3.2l-4.9-8.6V3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
-            <span class="item-name" data-i18n="update.snapshots"></span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <div class="update-row">
-            <span id="updText" class="update-text"></span>
-            <button id="updBtn" class="mini-btn"></button>
-          </div>
-        </div>
+        <div id="hiddenList" hidden></div>
       </div>
-      <!-- Sprache: Systemsprache (Standard) oder fest gewählt -->
-      <button id="langBtn" class="drawer-item" aria-expanded="false" aria-controls="langList">
-        <span class="item-icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.7 12h16.6M12 3.7c2.4 2.5 3.5 5.2 3.5 8.3s-1.1 5.8-3.5 8.3M12 3.7C9.6 6.2 8.5 8.9 8.5 12s1.1 5.8 3.5 8.3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
-        <span class="item-name" data-i18n="settings.language"></span>
-        <span id="langValue" class="item-value"></span>
-        <span class="updown" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      </button>
-      <div id="langList" class="fold-body" hidden></div>
-      <button id="rememberBtn" class="drawer-item" role="switch" aria-checked="true">
-        <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>
-        <span class="item-name"><span data-i18n="settings.rememberOutputs"></span><span class="item-hint" data-i18n="settings.rememberOutputsHint"></span></span>
-        <span class="switch" aria-hidden="true"></span>
-      </button>
-      <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
-        <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="item-name"><span data-i18n="settings.login"></span><span id="loginHint" class="item-hint" hidden></span></span>
-        <span class="switch" aria-hidden="true"></span>
-      </button>
       <button id="quitBtn" class="drawer-item">
         <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
         <span class="item-name" data-i18n="settings.quit"></span>

@@ -17,9 +17,10 @@ style of macOS Tahoe:
   The small arrow at the bottom of the Sound bubble shows and hides the list.
 
 Settings are saved per app and applied automatically as soon as the app plays sound,
-also after a restart. The **⋯** button in the Sound bubble opens the settings: there
-you choose whether VolMix starts when you log in (default: on) and quit VolMix
-(also possible with a right-click on the icon).
+also after a restart. The **⋯** button in the Sound bubble opens the settings. Under
+**App settings** („App-Einstellungen“) you choose, among other things, whether VolMix
+starts when you log in (default: on). At the very bottom you quit VolMix (also possible
+with a right-click on the icon).
 
 Only one VolMix runs at a time: on start, an older copy that is still running is
 closed. If the app file disappears (for example an ejected disk image), VolMix quits
@@ -64,8 +65,8 @@ external speakers and everything else on the Mac.
 - Bluetooth devices such as AirPods add a noticeable delay, so sound may lag a little
   behind video. If that matters, choose the device for the whole Mac in the Sound
   bubble instead.
-- **Remember output per app** („Ausgabe pro App merken“) in the **⋯** settings, default
-  on: VolMix keeps each app's device, also after the app or VolMix restarts. When it is
+- **Remember output per app** („Ausgabe pro App merken“) in the **⋯** settings under
+  **App settings**, default on: VolMix keeps each app's device, also after the app or VolMix restarts. When it is
   off, a choice only lasts while the app is running.
 - An app on its own device always runs through VolMix, also at 100 %. When VolMix
   quits, every app plays on the system output again.
@@ -89,16 +90,18 @@ bubble, so you see every change right away.
 - **Bubbles:** this switch (also under **Appearance**) turns the glass background behind the volume bubbles off
   and on. When it is off, you only see the sliders, icons and text, with a soft shadow
   so they stay readable on any background.
-- **Expandable sections:** from version 0.7.0, **Appearance** and **Updates** in the
-  settings can be expanded and collapsed with a click on their title. At first only
-  **Updates** is open. VolMix remembers how you left them.
+- **Expandable sections:** from version 0.7.0 the settings are grouped into
+  **App settings**, **Updates**, **Appearance** and **Hidden apps**. A click on a title
+  expands or collapses it. At first only **Updates** is open, and VolMix remembers how
+  you left them. **Quit VolMix** always stays at the bottom.
 
 ## Language
 
 New in version 0.7.0. VolMix speaks English and German. By default it uses the
 language of your Mac: the first language in System Settings → General → Language &
 Region that VolMix knows, otherwise English. To choose one yourself, click **⋯** in the
-Sound bubble, then **Language** („Sprache“), and pick **System language**,
+Sound bubble, expand **App settings** („App-Einstellungen“), click **Language**
+(„Sprache“) and pick **System language**,
 **Deutsch** or **English**. The change applies right away, also to the menu at the
 menu bar icon, and VolMix remembers it.
 

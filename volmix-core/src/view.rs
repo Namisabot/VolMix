@@ -69,6 +69,7 @@ pub struct ViewPrefs {
     pub lang: Option<Lang>,
     /// Abschnitte in den Einstellungen aufgeklappt? Für neue Nutzer ist nur
     /// „Aktualisierung“ offen.
+    pub app_open: bool,
     pub look_open: bool,
     pub update_open: bool,
     pub hidden_open: bool,
@@ -83,6 +84,7 @@ impl Default for ViewPrefs {
             accent: None,
             bubbles: true,
             lang: None,
+            app_open: false,
             look_open: false,
             update_open: true,
             hidden_open: false,
@@ -156,6 +158,7 @@ impl ViewPrefs {
             accent: map.get("accent").and_then(Value::as_str).and_then(Rgb::parse),
             bubbles: flag("bubbles", d.bubbles),
             lang: map.get("lang").and_then(Value::as_str).and_then(Lang::from_code),
+            app_open: flag("app_open", d.app_open),
             look_open: flag("look_open", d.look_open),
             update_open: flag("update_open", d.update_open),
             hidden_open: flag("hidden_open", d.hidden_open),
@@ -202,7 +205,7 @@ mod tests {
         let d = ViewPrefs::default();
         assert_eq!((d.scale, d.gap, d.expanded, d.accent, d.bubbles, d.lang), (1.0, 10.0, false, None, true, None));
         // Neue Nutzer: nur „Aktualisierung“ aufgeklappt
-        assert_eq!((d.look_open, d.update_open, d.hidden_open), (false, true, false));
+        assert_eq!((d.app_open, d.look_open, d.update_open, d.hidden_open), (false, false, true, false));
         assert_eq!(ViewPrefs::parse(b""), d);
         assert_eq!(ViewPrefs::parse(b"kaputt"), d);
         assert_eq!(ViewPrefs::parse(b"[1, 2]"), d);
@@ -217,8 +220,8 @@ mod tests {
         assert_eq!(p, want);
         let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "bubbles": 0, "neu": 1, "lang": "fr"}"#);
         assert_eq!(p, ViewPrefs { scale: 0.85, ..d });
-        let p = ViewPrefs::parse(br#"{"lang": "de-AT", "look_open": true, "update_open": false, "hidden_open": true}"#);
-        let want = ViewPrefs { lang: Some(Lang::De), look_open: true, update_open: false, hidden_open: true, ..d };
+        let p = ViewPrefs::parse(br#"{"lang": "de-AT", "app_open": true, "look_open": true, "update_open": false, "hidden_open": true}"#);
+        let want = ViewPrefs { lang: Some(Lang::De), app_open: true, look_open: true, update_open: false, hidden_open: true, ..d };
         assert_eq!(p, want);
         assert_eq!(ViewPrefs::parse(br#"{"lang": null, "update_open": "nein"}"#), d);
         assert_eq!(ViewPrefs::from_value(&serde_json::json!({"lang": "de"})).lang, Some(Lang::De));
@@ -248,6 +251,7 @@ mod tests {
             accent: Some(Rgb(1, 2, 254)),
             bubbles: false,
             lang: Some(Lang::De),
+            app_open: true,
             look_open: true,
             update_open: false,
             hidden_open: true,

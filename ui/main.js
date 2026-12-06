@@ -226,7 +226,7 @@ const LAVENDER = "#a993f0";
 // lang: null = Systemsprache. *_open: Abschnitte in den Einstellungen aufgeklappt.
 const view = {
   scale: 1, gap: 10, expanded: false, accent: null, bubbles: true,
-  lang: null, look_open: false, update_open: true, hidden_open: false,
+  lang: null, app_open: false, look_open: false, update_open: true, hidden_open: false,
 };
 const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
@@ -420,6 +420,7 @@ colorOk.addEventListener("click", () => {
 
 // ---------- Aufklappbare Abschnitte in den Einstellungen (Zustand in view.json) ----------
 const folds = [
+  { prop: "app_open", toggle: document.getElementById("appToggle"), body: document.getElementById("appBody") },
   { prop: "look_open", toggle: document.getElementById("lookToggle"), body: document.getElementById("lookBody") },
   { prop: "update_open", toggle: document.getElementById("updateToggle"), body: document.getElementById("updateBody") },
   { prop: "hidden_open", toggle: document.getElementById("hiddenToggle"), body: document.getElementById("hiddenList") },
@@ -434,6 +435,7 @@ for (const f of folds) {
   f.toggle.addEventListener("click", () => {
     view[f.prop] = !view[f.prop];
     if (!view.look_open) showWheel(false);
+    if (!view.app_open) langList.hidden = true;
     paintFolds();
     saveView();
     fitWindow(false);

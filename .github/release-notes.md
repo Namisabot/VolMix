@@ -1,10 +1,10 @@
 ## What's new
 
-- **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **Systemausgabe** (system output) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
-- **Remember or not:** the switch **Ausgabe pro App merken** (remember output per app) in the **⋯** settings decides whether VolMix keeps each app's device (default) or only while the app is running.
+- **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **System output** („Systemausgabe“) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
+- **Remember or not:** the switch **Remember output per app** („Ausgabe pro App merken“) in the **⋯** settings under **App settings** decides whether VolMix keeps each app's device (default) or only while the app is running.
 - Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
-- **English and German:** VolMix now follows the language of your Mac. Under **⋯** → **Language** you can choose **System language**, **Deutsch** or **English**.
-- **Tidier settings:** **Appearance** and **Updates** can be expanded and collapsed with a click on their title. At first only **Updates** is open, and VolMix remembers how you leave them.
+- **English and German:** VolMix now follows the language of your Mac. Under **⋯** → **App settings** → **Language** you can choose **System language**, **Deutsch** or **English**.
+- **Tidier settings:** the settings are grouped into **App settings**, **Updates**, **Appearance** and **Hidden apps**, each expanded and collapsed with a click on its title. At first only **Updates** is open, and VolMix remembers how you leave them.
 
 If your VolMix is still in German, the steps below give the German labels in brackets.
 

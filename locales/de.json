@@ -29,6 +29,7 @@
   "output.notConnected": "nicht verbunden",
 
   "settings.title": "Einstellungen",
+  "settings.app": "App-Einstellungen",
   "settings.hiddenApps": "Ausgeblendete Apps",
   "settings.showAgain": "Wieder einblenden",
   "settings.showAgainNamed": "{name} wieder einblenden",

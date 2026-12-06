@@ -761,6 +761,7 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         accent,
         bubbles: r.bool(),
         lang: [None, Some(Lang::De), Some(Lang::En)][r.below(3)],
+        app_open: r.bool(),
         look_open: r.bool(),
         update_open: r.bool(),
         hidden_open: r.bool(),
@@ -770,7 +771,7 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     let lang: String = (0..r.below(6)).map(|_| char::from(b"deEN-_fr x"[r.below(10)])).collect();
     let raw = serde_json::json!({
         "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles,
-        "lang": lang, "look_open": wild.look_open, "update_open": wild.update_open, "hidden_open": wild.hidden_open
+        "lang": lang, "app_open": wild.app_open, "look_open": wild.look_open, "update_open": wild.update_open, "hidden_open": wild.hidden_open
     });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
