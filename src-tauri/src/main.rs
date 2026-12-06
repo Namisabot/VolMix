@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{ActivationPolicy, AppHandle, Manager, State, WebviewWindow, WindowEvent};
-use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState};
+use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState, PluginList};
 use volmix_core::i18n::{self, Lang};
 
 struct AppState {
@@ -164,6 +164,57 @@ async fn set_app_output(state: State<'_, AppState>, key: String, uid: Option<Str
 async fn set_remember_outputs(state: State<'_, AppState>, on: bool) -> Result<(), String> {
     lock(&state.mixer).set_remember_outputs(on);
     Ok(())
+}
+
+/// Gefundene Plugins für die Einstellungen (`rescan`: Knopf „Neu suchen“).
+#[tauri::command]
+async fn get_plugins(state: State<'_, AppState>, rescan: bool) -> Result<PluginList, String> {
+    Ok(lock(&state.mixer).plugins(rescan))
+}
+
+/// Plugin in den Einstellungen aktivieren (steht dann beim Puzzleteil zur Wahl).
+#[tauri::command]
+async fn set_plugin_enabled(state: State<'_, AppState>, id: String, on: bool) -> Result<(), String> {
+    lock(&state.mixer).set_plugin_enabled(&id, on);
+    Ok(())
+}
+
+/// Plugins pro App merken oder nur gelten lassen, solange die App läuft.
+#[tauri::command]
+async fn set_remember_plugins(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    lock(&state.mixer).set_remember_plugins(on);
+    Ok(())
+}
+
+/// Plugin zu einer App hinzufügen. Lädt es gleich (darum nicht im Haupt-Thread).
+#[tauri::command]
+async fn add_plugin(state: State<'_, AppState>, key: String, id: String) -> Result<bool, String> {
+    Ok(lock(&state.mixer).add_plugin(&key, &id))
+}
+
+#[tauri::command]
+async fn remove_plugin(state: State<'_, AppState>, key: String, id: String) -> Result<(), String> {
+    lock(&state.mixer).remove_plugin(&key, &id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_plugin_on(state: State<'_, AppState>, key: String, id: String, on: bool) -> Result<(), String> {
+    lock(&state.mixer).set_plugin_on(&key, &id, on);
+    Ok(())
+}
+
+/// Plugin-Liste in der App-Bubble auf- oder zuklappen (wird gemerkt).
+#[tauri::command]
+async fn set_plugins_open(state: State<'_, AppState>, key: String, open: bool) -> Result<(), String> {
+    lock(&state.mixer).set_plugins_open(&key, open);
+    Ok(())
+}
+
+/// Fenster eines Plugins öffnen. Es bleibt offen, auch wenn VolMix zugeht.
+#[tauri::command]
+async fn open_plugin(state: State<'_, AppState>, key: String, id: String) -> Result<(), String> {
+    lock(&state.mixer).open_plugin(&key, &id)
 }
 
 #[tauri::command]
@@ -413,6 +464,14 @@ fn main() {
             set_hidden,
             set_app_output,
             set_remember_outputs,
+            get_plugins,
+            set_plugin_enabled,
+            set_remember_plugins,
+            add_plugin,
+            remove_plugin,
+            set_plugin_on,
+            set_plugins_open,
+            open_plugin,
             set_output_volume,
             set_output_muted,
             set_output_device,

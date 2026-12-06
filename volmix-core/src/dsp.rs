@@ -133,6 +133,15 @@ where
     O: IntoIterator<Item = (&'b mut [f32], usize)>,
 {
     let (tap_l, tap_r) = tap_pair(inputs, skip_in);
+    render_sources(outputs, route, tap_l, tap_r, start, target)
+}
+
+/// Wie [`render_all`], aber mit schon gewählten Quellen für links und rechts (z. B. nach
+/// den Plugins).
+pub fn render_sources<'b, O>(outputs: O, route: Route, tap_l: Option<ChanRef>, tap_r: Option<ChanRef>, start: f32, target: f32) -> f32
+where
+    O: IntoIterator<Item = (&'b mut [f32], usize)>,
+{
     let mut base = 0usize;
     let mut end = sane(start);
     for (out, channels) in outputs {

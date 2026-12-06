@@ -2,13 +2,14 @@
 //! macOS. Benutzt von den Unit-Tests, dem Dauertest (Soak) und den Zufallstests (Fuzz).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::dsp::{self, Route, RAMP_STEP};
+use crate::fx::{self, AppFx, Control, Effect, FxConfig, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
 use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
-use crate::mixer::{Backend, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
+use crate::mixer::{Backend, FxStatus, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
 use crate::setting::{self, Output, Setting, Store};
 use crate::view::{self, ViewPrefs};
 use crate::i18n::{self, Lang};
@@ -17,6 +18,13 @@ use crate::{abl, device, instance};
 /// Ausgabegeräte der simulierten Welt: Lautsprecher (anfangs die Systemausgabe) und
 /// weitere, die sich an- und abstecken lassen.
 pub const DEVICES: [&str; 5] = ["Lautsprecher", "Gerät 0", "Gerät 1", "Gerät 2", "Kopfhörer"];
+
+/// Plugins der simulierten Welt: (Kennung, Name, Hersteller, Verstärkung).
+pub const PLUGINS: [(&str, &str, &str, f32); 3] = [
+    ("au:aufx:eqlz:fake", "EQ", "Fake Audio", 0.5),
+    ("au:aufx:verb:fake", "Hall", "Fake Audio", 0.25),
+    ("au:aufx:dely:othr", "Delay", "Other", 2.0),
+];
 
 pub const OWN_PID: i32 = 1;
 pub const OWN_BUNDLE: &str = "com.namisabot.volmix";
@@ -46,11 +54,65 @@ pub struct FakeTap {
     output_uid: String,
     gain: AtomicU32,
     live: Arc<AtomicUsize>,
+    chain: Arc<SharedChain>,
 }
 
 impl FakeTap {
     pub fn gain(&self) -> f32 {
         f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+
+    /// Die Plugin-Kette, durch die der Ton läuft.
+    pub fn chain(&self) -> &Arc<SharedChain> {
+        &self.chain
+    }
+
+    /// Ein Stereo-Puffer durch die Umleitung (wie der Audio-Thread es tut).
+    pub fn render(&self, input: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0; input.len()];
+        let g = self.gain();
+        self.chain.render_all([(input, 2usize)], [(&mut out[..], 2usize)], 0, Route { out_l: 0, out_r: 1 }, g, g);
+        out
+    }
+}
+
+/// Simuliertes Plugin: verstärkt um einen festen Faktor. Zählt beim Entladen herunter.
+struct FakeEffect {
+    factor: f32,
+    live: Arc<AtomicUsize>,
+}
+
+impl Effect for FakeEffect {
+    fn prepare(&mut self, sample_rate: f64, _max_frames: usize) -> Result<(), String> {
+        if sample_rate > 0.0 { Ok(()) } else { Err("keine Abtastrate".into()) }
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
+        left.iter_mut().chain(right.iter_mut()).for_each(|x| *x *= self.factor);
+        true
+    }
+}
+
+impl Drop for FakeEffect {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Bedienseite des simulierten Plugins. Seine Einstellungen sind „<Kennung>#<Stand>“; der
+/// Stand lässt sich in Tests weiterdrehen (als hätte jemand im Fenster etwas verstellt).
+struct FakeControl {
+    id: String,
+    tweaks: Arc<AtomicU32>,
+    windows: Arc<Mutex<Vec<String>>>,
+}
+
+impl Control for FakeControl {
+    fn state(&self) -> Option<String> {
+        Some(format!("{}#{}", self.id, self.tweaks.load(Ordering::Relaxed)))
+    }
+    fn open_window(&self, title: &str) -> Result<(), String> {
+        self.windows.lock().unwrap().push(title.to_string());
+        Ok(())
     }
 }
 
@@ -82,6 +144,17 @@ pub struct FakeBackend {
     pub failing: HashSet<String>,
     /// Alle Umleitungen schlagen fehl (z. B. fehlende Erlaubnis).
     pub fail_all: bool,
+    /// Installierte Plugins
+    pub plugins: Vec<PluginInfo>,
+    /// Plugins, die sich nicht laden lassen
+    pub broken_plugins: HashSet<String>,
+    /// Mit welchen gespeicherten Einstellungen Plugins geladen wurden (Kennung, Zustand)
+    pub loads: Vec<(String, Option<String>)>,
+    /// Dreht die Einstellungen aller Plugins weiter (siehe `FakeControl`)
+    pub tweaks: Arc<AtomicU32>,
+    /// Geöffnete Plugin-Fenster (Titel)
+    pub windows: Arc<Mutex<Vec<String>>>,
+    live_fx: Arc<AtomicUsize>,
     attempts: HashMap<String, u32>,
     live: Arc<AtomicUsize>,
     start: Instant,
@@ -104,6 +177,12 @@ impl FakeBackend {
             devices: Vec::new(),
             failing: HashSet::new(),
             fail_all: false,
+            plugins: PLUGINS.iter().map(|(id, name, maker, _)| PluginInfo { id: id.to_string(), name: name.to_string(), maker: maker.to_string() }).collect(),
+            broken_plugins: HashSet::new(),
+            loads: Vec::new(),
+            tweaks: Arc::new(AtomicU32::new(0)),
+            windows: Arc::new(Mutex::new(Vec::new())),
+            live_fx: Arc::new(AtomicUsize::new(0)),
             attempts: HashMap::new(),
             live: Arc::new(AtomicUsize::new(0)),
             start: Instant::now(),
@@ -149,6 +228,11 @@ impl FakeBackend {
     /// Wie viele Umleitungen gerade existieren (gebaut und nicht abgebaut).
     pub fn live_taps(&self) -> usize {
         self.live.load(Ordering::SeqCst)
+    }
+
+    /// Wie viele Plugins gerade geladen sind.
+    pub fn live_plugins(&self) -> usize {
+        self.live_fx.load(Ordering::SeqCst)
     }
 
     pub fn attempts_for(&self, key: &str) -> u32 {
@@ -212,7 +296,7 @@ impl Backend for FakeBackend {
         Some("system-icon".into())
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<FakeTap, String> {
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<FakeTap, String> {
         *self.attempts.entry(key.to_string()).or_default() += 1;
         if self.fail_all || self.failing.contains(key) {
             return Err("Absicht: Test-Fehler".into());
@@ -221,11 +305,31 @@ impl Backend for FakeBackend {
             return Err(format!("Gerät {output_uid} fehlt"));
         }
         self.live.fetch_add(1, Ordering::SeqCst);
+        // Der Kopfhörer läuft mit einer anderen Abtastrate.
+        chain.set_sample_rate(if output_uid == "Kopfhörer" { 44_100.0 } else { 48_000.0 });
         Ok(FakeTap {
             objects: objects.to_vec(),
             output_uid: output_uid.to_string(),
             gain: AtomicU32::new(gain.to_bits()),
             live: self.live.clone(),
+            chain: chain.clone(),
+        })
+    }
+
+    fn plugins(&mut self) -> Vec<PluginInfo> {
+        self.plugins.clone()
+    }
+
+    fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String> {
+        self.loads.push((slot.id.clone(), slot.state.clone()));
+        if self.broken_plugins.contains(&slot.id) || !self.plugins.iter().any(|p| p.id == slot.id) {
+            return Err("Absicht: Plugin kaputt".into());
+        }
+        let factor = PLUGINS.iter().find(|p| p.0 == slot.id).map_or(1.0, |p| p.3);
+        self.live_fx.fetch_add(1, Ordering::SeqCst);
+        Ok(Loaded {
+            effect: Box::new(FakeEffect { factor, live: self.live_fx.clone() }),
+            control: Box::new(FakeControl { id: slot.id.clone(), tweaks: self.tweaks.clone(), windows: self.windows.clone() }),
         })
     }
 
@@ -265,13 +369,23 @@ pub enum Op {
     BreakAll(bool),
     /// Zeit vergeht (Sekunden), dann ein Durchgang
     Tick(u8),
+    /// Plugin (Nummer in `PLUGINS`, eine mehr: nicht installiert) zur App hinzufügen
+    AddFx(u8, u8),
+    RemoveFx(u8, u8),
+    /// Plugin ein-/ausschalten: unterstes Bit an/aus, Rest Plugin-Nummer
+    FxOn(u8, u8),
+    /// Fenster öffnen
+    OpenFx(u8, u8),
+    /// Rund um Plugins: merken an/aus, deinstallieren, alle wieder da + neu suchen,
+    /// kaputt machen, Einstellungen verstellen, aktivieren
+    FxSystem(u8),
 }
 
 impl Op {
     /// Aus drei beliebigen Bytes (für Zufallstests).
     pub fn decode(tag: u8, a: u8, b: u8) -> Op {
         let on = b & 1 == 1;
-        match tag % 15 {
+        match tag % 20 {
             0 => Op::Launch(a),
             1 => Op::Quit(a),
             2 => Op::StartAudio(a),
@@ -286,7 +400,12 @@ impl Op {
             11 => Op::AppOutput(a, b),
             12 => Op::Plug(a, on),
             13 => Op::Remember(on),
-            _ => Op::Tick(b),
+            14 => Op::Tick(b),
+            15 => Op::AddFx(a, b),
+            16 => Op::RemoveFx(a, b),
+            17 => Op::FxOn(a, b),
+            18 => Op::OpenFx(a, b),
+            _ => Op::FxSystem(b),
         }
     }
 }
@@ -485,16 +604,106 @@ impl World {
             Op::BreakAll(on) => self.mixer.backend_mut().fail_all = on,
             Op::Tick(secs) => {
                 let before = self.mixer.backend().total_attempts();
+                let loads = self.mixer.backend().loads.len();
                 self.mixer.backend_mut().advance(Duration::from_secs(secs.clamp(1, 60) as u64));
                 self.mixer.refresh();
                 let new = self.mixer.backend().total_attempts() - before;
                 if new as usize > MAX_NEW_TAPS_PER_REFRESH {
                     return Err(format!("{new} neue Umleitungen in einem Durchgang"));
                 }
+                let new = self.mixer.backend().loads.len() - loads;
+                if new > MAX_NEW_LOADS_PER_REFRESH {
+                    return Err(format!("{new} Plugins in einem Durchgang geladen"));
+                }
                 self.check_fresh()?;
+            }
+            Op::AddFx(s, p) => {
+                let key = Self::key(self.slot(s));
+                let id = Self::plugin_id(p);
+                let had = self.mixer.store().fx().app(&key).map_or(0, |a| a.chain.len());
+                let installed = self.mixer.backend().plugins.iter().any(|x| x.id == id);
+                let added = self.mixer.add_plugin(&key, &id);
+                let allowed = self.mixer.store().fx().remember || self.mixer.groups().iter().any(|g| g.key == key);
+                if added && (!installed || !allowed || had >= MAX_SLOTS) {
+                    return Err(format!("{key}: {id} hinzugefügt, obwohl nicht erlaubt"));
+                }
+                if added && !self.mixer.apps().iter().filter(|a| a.key == key).all(|a| a.fx_open) {
+                    return Err(format!("{key}: Liste nach dem Hinzufügen zugeklappt"));
+                }
+            }
+            Op::RemoveFx(s, p) => {
+                let key = Self::key(self.slot(s));
+                let id = Self::plugin_id(p);
+                self.mixer.remove_plugin(&key, &id);
+                if self.mixer.loaded_plugins(&key).contains(&id.as_str()) {
+                    return Err(format!("{key}: {id} nach dem Entfernen noch geladen"));
+                }
+            }
+            Op::FxOn(s, b) => {
+                let key = Self::key(self.slot(s));
+                self.mixer.set_plugin_on(&key, &Self::plugin_id(b >> 1), b & 1 == 1);
+                self.mixer.set_plugins_open(&key, b & 2 == 2);
+            }
+            Op::OpenFx(s, p) => {
+                let key = Self::key(self.slot(s));
+                let id = Self::plugin_id(p);
+                let windows = self.mixer.backend().windows.lock().unwrap().len();
+                let opened = self.mixer.open_plugin(&key, &id).is_ok();
+                let now = self.mixer.backend().windows.lock().unwrap().len();
+                if opened != (now == windows + 1) {
+                    return Err(format!("{key}: Fenster von {id} geöffnet={opened}, aber {} neue", now - windows));
+                }
+                if opened && !self.mixer.loaded_plugins(&key).contains(&id.as_str()) {
+                    return Err(format!("{key}: Fenster von {id} offen, Plugin nicht geladen"));
+                }
+            }
+            Op::FxSystem(b) => {
+                let p = Self::plugin_id(b >> 3);
+                match b % 7 {
+                    0 | 1 => self.mixer.set_remember_plugins(b % 7 == 0),
+                    2 => {
+                        self.mixer.backend_mut().plugins.retain(|x| x.id != p);
+                        self.mixer.plugins(true);
+                    }
+                    3 => {
+                        self.mixer.backend_mut().plugins = FakeBackend::new().plugins;
+                        self.mixer.plugins(true);
+                    }
+                    4 => {
+                        let broken = &mut self.mixer.backend_mut().broken_plugins;
+                        if !broken.remove(&p) {
+                            broken.insert(p);
+                        }
+                    }
+                    5 => {
+                        self.mixer.backend().tweaks.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ => {
+                        let on = !self.mixer.store().fx().enabled.contains(&p);
+                        self.mixer.set_plugin_enabled(&p, on);
+                        let list = self.mixer.plugins(false);
+                        if list.plugins.iter().any(|x| x.id == p && x.enabled != on) {
+                            return Err(format!("{p}: aktiviert={on} nicht übernommen"));
+                        }
+                    }
+                }
             }
         }
         self.check()
+    }
+
+    /// Kennung des Plugins Nummer `p` (eine Nummer mehr: eins, das es nicht gibt).
+    pub fn plugin_id(p: u8) -> String {
+        match PLUGINS.get(p as usize % (PLUGINS.len() + 1)) {
+            Some(x) => x.0.to_string(),
+            None => "au:aufx:none:none".to_string(),
+        }
+    }
+
+    /// Läuft für die App ein eingeschaltetes Plugin?
+    fn fx_running(&self, key: &str) -> bool {
+        let loaded = self.mixer.loaded_plugins(key);
+        self.mixer.store().fx().app(key).is_some_and(|a| a.chain.iter().any(|s| s.on && loaded.contains(&s.id.as_str())))
     }
 
     /// Was immer gelten muss.
@@ -503,6 +712,9 @@ impl World {
         let b = m.backend();
         if b.live_taps() != m.tap_count() {
             return Err(format!("Leck: {} Umleitungen leben, Mixer kennt {}", b.live_taps(), m.tap_count()));
+        }
+        if b.live_plugins() != m.loaded_plugin_count() {
+            return Err(format!("Leck: {} Plugins geladen, Mixer kennt {}", b.live_plugins(), m.loaded_plugin_count()));
         }
         let apps = m.apps();
         let mut keys = HashSet::new();
@@ -522,11 +734,35 @@ impl World {
             if !(0.0..=1.0).contains(&a.volume) {
                 return Err(format!("{}: Lautstärke {} außerhalb 0..1", a.key, a.volume));
             }
+            if a.fx.len() > MAX_SLOTS || a.fx.iter().enumerate().any(|(i, f)| a.fx[..i].iter().any(|g| g.id == f.id)) {
+                return Err(format!("{}: Plugin-Liste zu lang oder doppelt", a.key));
+            }
+            let loaded = m.loaded_plugins(&a.key);
+            for f in &a.fx {
+                let installed = b.plugins.iter().any(|p| p.id == f.id);
+                let ok = match f.status {
+                    FxStatus::Ok => loaded.contains(&f.id.as_str()),
+                    FxStatus::Missing => !installed,
+                    FxStatus::Failed | FxStatus::Loading => installed && !loaded.contains(&f.id.as_str()),
+                };
+                if !ok {
+                    return Err(format!("{}: {} als {:?} gemeldet", a.key, f.id, f.status));
+                }
+            }
+        }
+        for g in m.groups() {
+            // Geladen ist nur, was in der Liste steht und installiert ist, in derselben Reihenfolge.
+            let chain = m.store().fx().app(&g.key).map(|a| a.chain.as_slice()).unwrap_or_default();
+            let wanted: Vec<&str> = chain.iter().map(|s| s.id.as_str()).filter(|id| b.plugins.iter().any(|p| p.id == *id)).collect();
+            let loaded = m.loaded_plugins(&g.key);
+            if !loaded.iter().all(|id| wanted.contains(id)) || !wanted.iter().filter(|id| loaded.contains(id)).eq(loaded.iter()) {
+                return Err(format!("{}: geladen {loaded:?}, gewünscht {wanted:?}", g.key));
+            }
         }
         for g in m.groups() {
             if let Some(t) = m.tap(&g.key) {
                 let s = m.store().get(&g.key);
-                if (s.is_neutral() && m.store().output(&g.key).is_none()) || g.objects.is_empty() {
+                if (s.is_neutral() && m.store().output(&g.key).is_none() && !self.fx_running(&g.key)) || g.objects.is_empty() {
                     return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
                 }
                 if (t.gain() - s.gain()).abs() > 1e-6 {
@@ -551,10 +787,34 @@ impl World {
                 if t.output_uid() != self.target(&g.key) {
                     return Err(format!("{}: Umleitung auf {} statt {}", g.key, t.output_uid(), self.target(&g.key)));
                 }
+                if !m.chain(&g.key).is_some_and(|c| Arc::ptr_eq(c, t.chain())) {
+                    return Err(format!("{}: Umleitung mit fremder Plugin-Kette", g.key));
+                }
+                // Der Ton läuft durch die eingeschalteten Plugins, dann die Lautstärke.
+                let factor: f32 = m
+                    .store()
+                    .fx()
+                    .app(&g.key)
+                    .map(|a| a.chain.iter().filter(|s| s.on && m.loaded_plugins(&g.key).contains(&s.id.as_str())))
+                    .into_iter()
+                    .flatten()
+                    .map(|s| PLUGINS.iter().find(|p| p.0 == s.id).map_or(1.0, |p| p.3))
+                    .product();
+                let out = t.render(&[0.5, -0.5, 0.25, -0.25]);
+                let want: Vec<f32> = [0.5f32, -0.5, 0.25, -0.25].iter().map(|x| (x * factor).clamp(-4.0, 4.0) * t.gain()).collect();
+                if out.iter().zip(&want).any(|(a, b)| (a - b).abs() > 1e-5) {
+                    return Err(format!("{}: Ton {out:?} statt {want:?}", g.key));
+                }
             }
             if m.tap(&g.key).is_some() && !self.needs_tap(g) {
                 return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
             }
+        }
+        // Ohne „merken“ hat nur eine laufende App Plugins.
+        if !m.store().fx().remember
+            && let Some(k) = m.store().fx().apps.keys().find(|k| !m.groups().iter().any(|g| &g.key == *k))
+        {
+            return Err(format!("{k}: Plugins nach dem Beenden noch gemerkt"));
         }
         // Ohne „merken“ hat nur eine laufende App ein eigenes Gerät.
         if !m.store().remember_outputs()
@@ -587,13 +847,16 @@ impl World {
     /// Braucht die App gerade eine Umleitung (leiser, stumm oder auf einem eigenen Gerät)?
     fn needs_tap(&self, g: &AppGroup) -> bool {
         let s = self.mixer.store().get(&g.key);
-        !g.objects.is_empty() && (!s.is_neutral() || self.target(&g.key) != self.mixer.backend().output_uid)
+        let changed = !s.is_neutral() || self.target(&g.key) != self.mixer.backend().output_uid || self.fx_running(&g.key);
+        !g.objects.is_empty() && changed
     }
 
     /// Ruhephase ohne Fehler: Danach muss jede App, die eine Umleitung braucht, eine haben.
     pub fn settle(&mut self) -> Result<(), String> {
         self.mixer.backend_mut().fail_all = false;
         self.mixer.backend_mut().failing.clear();
+        self.mixer.backend_mut().broken_plugins.clear();
+        self.apply(Op::FxSystem(3))?; // alle Plugins wieder da, neu suchen
         for _ in 0..45 {
             self.apply(Op::Tick(1))?;
         }
@@ -601,6 +864,10 @@ impl World {
         for g in m.groups() {
             if self.needs_tap(g) && m.tap(&g.key).is_none() {
                 return Err(format!("{}: keine Umleitung nach der Ruhephase", g.key));
+            }
+            let chain = m.store().fx().app(&g.key).map(|a| a.chain.len()).unwrap_or(0);
+            if m.loaded_plugins(&g.key).len() != chain {
+                return Err(format!("{}: {} von {chain} Plugins geladen nach der Ruhephase", g.key, m.loaded_plugins(&g.key).len()));
             }
         }
         Ok(())
@@ -667,6 +934,39 @@ pub fn check_render(r: &mut ByteReader) -> Result<(), String> {
         if let Some(x) = d.iter().find(|x| !x.is_finite() || x.abs() > loudest) {
             return Err(format!("Ausgabe {x} ungültig oder lauter als das Original ({loudest})"));
         }
+    }
+
+    // Dasselbe durch eine Plugin-Kette mit beliebigen (auch unsinnigen) Plugins: nur
+    // gültige Werte, nie über 4 (laufen keine Plugins: nie lauter als das Original), und
+    // die Rampe bleibt sanft.
+    let chain = SharedChain::default();
+    let live = Arc::new(AtomicUsize::new(0));
+    chain.with(|c| {
+        for i in 0..r.below(4) {
+            live.fetch_add(1, Ordering::SeqCst);
+            c.insert(i, Box::new(FakeEffect { factor: r.f32(), live: live.clone() }), r.bool());
+        }
+    });
+    chain.set_sample_rate([0.0, 44_100.0, 48_000.0][r.below(3)]);
+    let end = chain.render_all(
+        inputs.iter().map(|(d, c)| (d.as_slice(), *c)),
+        outputs.iter_mut().map(|(d, c)| (d.as_mut_slice(), *c)),
+        skip_in,
+        route,
+        start,
+        target,
+    );
+    if !(0.0..=1.0).contains(&end) || (end - dsp::sane(start)).abs() > max_frames as f32 * RAMP_STEP + 1e-4 {
+        return Err(format!("mit Plugins: Verstärkung {end} ungültig"));
+    }
+    for (d, _) in &outputs {
+        if let Some(x) = d.iter().find(|x| !x.is_finite() || x.abs() > loudest.max(4.0)) {
+            return Err(format!("mit Plugins: Ausgabe {x} ungültig oder zu laut"));
+        }
+    }
+    drop(chain);
+    if live.load(Ordering::SeqCst) != 0 {
+        return Err("Plugins nach dem Wegwerfen der Kette noch geladen".into());
     }
     Ok(())
 }
@@ -764,6 +1064,7 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         app_open: r.bool(),
         look_open: r.bool(),
         update_open: r.bool(),
+        plugins_open: r.bool(),
         hidden_open: r.bool(),
     };
     check_view(wild.sanitized())?;
@@ -771,7 +1072,8 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     let lang: String = (0..r.below(6)).map(|_| char::from(b"deEN-_fr x"[r.below(10)])).collect();
     let raw = serde_json::json!({
         "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles,
-        "lang": lang, "app_open": wild.app_open, "look_open": wild.look_open, "update_open": wild.update_open, "hidden_open": wild.hidden_open
+        "lang": lang, "app_open": wild.app_open, "look_open": wild.look_open, "update_open": wild.update_open,
+        "plugins_open": wild.plugins_open, "hidden_open": wild.hidden_open
     });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
@@ -806,6 +1108,64 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     {
         return Err(format!("Sprache {wild:?} als {} erkannt", l.code()));
     }
+
+    // 6. Plugins (plugins.json): die Bytes direkt und eine gebaute Datei voller
+    //    Sonderfälle. Nur gültige Einträge, und Speichern + Lesen ändert nichts.
+    let check_fx = |c: &FxConfig| -> Result<(), String> {
+        if c.enabled.iter().any(|id| !fx::valid_id(id)) {
+            return Err(format!("ungültige aktivierte Plugins: {:?}", c.enabled));
+        }
+        if !c.remember && !c.apps.is_empty() {
+            return Err("ohne „merken“ Plugins pro App gelesen".into());
+        }
+        for (key, a) in &c.apps {
+            let dup = a.chain.iter().enumerate().any(|(i, s)| a.chain[..i].iter().any(|t| t.id == s.id));
+            if key.is_empty() || a.chain.is_empty() || a.chain.len() > MAX_SLOTS || dup {
+                return Err(format!("{key:?}: ungültige Plugin-Liste ({} Einträge, doppelt={dup})", a.chain.len()));
+            }
+            if let Some(s) = a.chain.iter().find(|s| !fx::valid_id(&s.id) || s.name.is_empty() || s.state.as_ref().is_some_and(|x| x.is_empty() || x.len() > fx::MAX_STATE)) {
+                return Err(format!("{key:?}: ungültiges Plugin {s:?}"));
+            }
+        }
+        let back = FxConfig::parse(&c.to_json());
+        if &back != c {
+            return Err(format!("plugins.json ändert sich beim Speichern: {c:?} -> {back:?}"));
+        }
+        Ok(())
+    };
+    check_fx(&FxConfig::parse(data))?;
+    let ids = ["au:aufx:eqlz:fake", "au:", "clap:x", "vst3:y", "aufx", "", " au:z ", "au:\u{1}"];
+    let mut apps = serde_json::Map::new();
+    for _ in 0..r.below(6) {
+        let key: String = (0..r.below(4)).map(|_| char::from(b'a' + r.u8() % 26)).collect();
+        let chain: Vec<serde_json::Value> = (0..r.below(12))
+            .map(|_| match r.u8() % 4 {
+                0 => {
+                    let state = ["", "QUJD", "x"][r.below(3)];
+                    serde_json::json!({ "id": ids[r.below(ids.len())], "on": r.bool(), "state": state })
+                }
+                1 => serde_json::json!({ "id": ids[r.below(ids.len())], "name": wild, "maker": 3 }),
+                2 => serde_json::json!(ids[r.below(ids.len())]),
+                _ => serde_json::json!({ "id": format!("au:{}", r.u8() % 4), "on": "ja" }),
+            })
+            .collect();
+        apps.insert(key, serde_json::json!({ "open": r.bool(), "chain": chain }));
+    }
+    let enabled: Vec<&str> = (0..r.below(5)).map(|_| ids[r.below(ids.len())]).collect();
+    let file = serde_json::json!({ "remember": r.bool(), "enabled": enabled, "apps": apps });
+    let mut c = FxConfig::parse(file.to_string().as_bytes());
+    check_fx(&c)?;
+    // Ändern über die öffentlichen Wege hält die Regeln ein.
+    let key = ["a", "b", ""][r.below(3)];
+    let chain = (0..r.below(12)).map(|_| Slot { id: ids[r.below(ids.len())].into(), name: "N".into(), maker: String::new(), on: r.bool(), state: None }).collect();
+    c.remember = true;
+    c.set_app(key, AppFx { open: r.bool(), chain });
+    c.set_state(key, ids[r.below(ids.len())], Some(wild.clone()));
+    c.set_enabled(ids[r.below(ids.len())], r.bool());
+    if c.apps.contains_key("") {
+        return Err("Plugins unter leerem Schlüssel gespeichert".into());
+    }
+    check_fx(&c)?;
     Ok(())
 }
 

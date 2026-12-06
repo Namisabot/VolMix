@@ -14,7 +14,8 @@
   <aside id="side" hidden>
     <section id="moreList" class="tile glass settings">
       <!-- Aufklappbare Abschnitte, neue Nutzer sehen nur „Aktualisierung“ offen.
-           Reihenfolge (Nami): App-Einstellungen, Aktualisierung, Darstellung, Ausgeblendete Apps. -->
+           Reihenfolge (Nami): App-Einstellungen, Aktualisierung, Darstellung, Plugins,
+           Ausgeblendete Apps. -->
       <div id="appSection" class="drawer-section">
         <button id="appToggle" class="drawer-label fold" aria-expanded="false" aria-controls="appBody">
           <span data-i18n="settings.app"></span>
@@ -106,6 +107,26 @@
             <button id="bubblesBtn" class="mini-switch" role="switch" aria-checked="true" data-i18n-label="look.bubblesLabel">
               <span class="switch" aria-hidden="true"></span>
             </button>
+          </div>
+        </div>
+      </div>
+      <!-- Plugins: gefundene Audio Units einzeln aktivieren; nur aktivierte stehen beim
+           Puzzleteil in der App-Bubble zur Wahl -->
+      <div id="pluginSection" class="drawer-section">
+        <button id="pluginToggle" class="drawer-label fold" aria-expanded="false" aria-controls="pluginBody">
+          <span data-i18n="plugins.title"></span>
+          <svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div id="pluginBody" class="fold-body" hidden>
+          <button id="rememberFxBtn" class="drawer-item" role="switch" aria-checked="true">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M7 4.5h10a1 1 0 0 1 1 1v14.2l-6-3.9-6 3.9V5.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span>
+            <span class="item-name"><span data-i18n="plugins.remember"></span><span class="item-hint" data-i18n="plugins.rememberHint"></span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <div id="pluginList"></div>
+          <div class="update-row">
+            <span id="pluginCount" class="update-text"></span>
+            <button id="rescanBtn" class="mini-btn" data-i18n="plugins.rescan"></button>
           </div>
         </div>
       </div>

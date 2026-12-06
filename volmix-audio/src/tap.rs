@@ -15,7 +15,8 @@ use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 use volmix_core::device;
-use volmix_core::dsp::{self, Route};
+use volmix_core::dsp::Route;
+use volmix_core::fx::SharedChain;
 
 use crate::ca::{self, check, CaError};
 
@@ -78,8 +79,9 @@ fn obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
 
 impl AppTap {
     /// Umleitung für die Prozesse einer App, ausgegeben auf dem Gerät `output_uid`
-    /// (die Systemausgabe oder ein eigenes Gerät der App).
-    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32, output_uid: &str) -> Result<Self, CaError> {
+    /// (die Systemausgabe oder ein eigenes Gerät der App). Der Ton läuft durch die
+    /// Plugins in `chain`.
+    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32, output_uid: &str, chain: Arc<SharedChain>) -> Result<Self, CaError> {
         let out_dev = ca::device_by_uid(output_uid)?;
         let output_uid = output_uid.to_string();
         // Im Eingang des Aggregate Devices stehen zuerst die Eingänge des Geräts, dann der Tap.
@@ -138,7 +140,13 @@ impl AppTap {
             e
         };
 
-        // 3. IOProc: Tap lesen, Lautstärke anwenden, ausgeben.
+        // 3. Plugins auf die Abtastrate des Geräts einstellen (bevor der Ton läuft).
+        let rate: f64 = ca::get(aggregate_id, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal)
+            .or_else(|_| ca::get(out_dev, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal))
+            .unwrap_or(48_000.0);
+        chain.set_sample_rate(rate);
+
+        // 4. IOProc: Tap lesen, durch die Plugins schicken, Lautstärke anwenden, ausgeben.
         let shared = Shared::new(gain);
         let sh = shared.clone();
         let block = RcBlock::new(
@@ -147,7 +155,7 @@ impl AppTap {
                   _in_time: NonNull<AudioTimeStamp>,
                   output: NonNull<AudioBufferList>,
                   _out_time: NonNull<AudioTimeStamp>| {
-                unsafe { process(&sh, input.as_ptr(), output.as_ptr(), skip_in, route) };
+                unsafe { process(&sh, &chain, input.as_ptr(), output.as_ptr(), skip_in, route) };
             },
         );
         let mut io_proc: AudioDeviceIOProcID = None;
@@ -217,9 +225,9 @@ fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
     (!ptr.is_null() && ptr.is_aligned()).then_some((ptr, b.mDataByteSize as usize / size_of::<f32>()))
 }
 
-/// Echtzeit-Verarbeitung: keine Speicher-Anforderung, keine Sperren. Die Rechnung
-/// selbst steckt in `volmix_core::dsp` (dort getestet).
-unsafe fn process(sh: &Shared, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
+/// Echtzeit-Verarbeitung: keine Speicher-Anforderung, kein Warten. Die Rechnung selbst
+/// steckt in `volmix_core::dsp` und `volmix_core::fx` (dort getestet).
+unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
     let target = f32::from_bits(sh.target.load(Ordering::Relaxed));
     let start = f32::from_bits(sh.current.load(Ordering::Relaxed));
     let inputs = unsafe { buffers(input) }.iter().map(|b| {
@@ -236,6 +244,6 @@ unsafe fn process(sh: &Shared, input: *const AudioBufferList, output: *mut Audio
         };
         (data, b.mNumberChannels as usize)
     });
-    let end = dsp::render_all(inputs, outputs, skip_in, route, start, target);
+    let end = chain.render_all(inputs, outputs, skip_in, route, start, target);
     sh.current.store(end.to_bits(), Ordering::Relaxed);
 }

@@ -50,6 +50,12 @@ const ICONS = {
   other: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="14.5" r="3"/><circle cx="12" cy="7.5" r="1.2"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2.8 12s3.3-6 9.2-6 9.2 6 9.2 6-3.3 6-9.2 6-9.2-6-9.2-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.7"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.8 12s3.3-6 9.2-6 9.2 6 9.2 6-3.3 6-9.2 6-9.2-6-9.2-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.7"/><path d="M4.5 4.5l15 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  // Puzzleteil mit kleinem „+“ (Nami-Wunsch): Plugin hinzufügen
+  puzzlePlus: '<svg viewBox="0 0 24 24"><path d="M3 9h4.5a2 2 0 1 1 4 0H15v3.5a2 2 0 1 1 0 4V20H3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M19 2.5v6M16 5.5h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  wave: '<svg viewBox="0 0 24 24"><path d="M3 12h2.5l2-5 3 10 3-13 3 13 2-5H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  power: '<svg viewBox="0 0 24 24"><path d="M12 4v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.5 7a7 7 0 1 0 9 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  arrow: '<svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 const speakerIcon = (muted, v) => (muted || v === 0 ? ICONS.muted : v < 0.34 ? ICONS.speaker0 : v < 0.67 ? ICONS.speaker1 : ICONS.speaker2);
 const pctText = (v) => Math.round(v * 100) + " %";
@@ -138,6 +144,9 @@ function closeDrawers() {
     r.outList.hidden = true;
     r.outBtn.classList.remove("active");
     r.outBtn.setAttribute("aria-expanded", "false");
+    r.fxPick.hidden = true;
+    r.fxBtn.classList.remove("active");
+    r.fxBtn.setAttribute("aria-expanded", "false");
   }
   showWheel(false);
   out.btn.classList.remove("active");
@@ -159,7 +168,10 @@ moreBtn.addEventListener("click", () => {
   side.hidden = !open;
   moreBtn.classList.toggle("active", open);
   moreBtn.setAttribute("aria-expanded", String(open));
-  if (open) loadLogin();
+  if (open) {
+    loadLogin();
+    if (view.plugins_open) loadPlugins(false);
+  }
   fitWindow(false);
 });
 document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
@@ -226,7 +238,7 @@ const LAVENDER = "#a993f0";
 // lang: null = Systemsprache. *_open: Abschnitte in den Einstellungen aufgeklappt.
 const view = {
   scale: 1, gap: 10, expanded: false, accent: null, bubbles: true,
-  lang: null, app_open: false, look_open: false, update_open: true, hidden_open: false,
+  lang: null, app_open: false, look_open: false, update_open: true, plugins_open: false, hidden_open: false,
 };
 const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
@@ -423,6 +435,7 @@ const folds = [
   { prop: "app_open", toggle: document.getElementById("appToggle"), body: document.getElementById("appBody") },
   { prop: "look_open", toggle: document.getElementById("lookToggle"), body: document.getElementById("lookBody") },
   { prop: "update_open", toggle: document.getElementById("updateToggle"), body: document.getElementById("updateBody") },
+  { prop: "plugins_open", toggle: document.getElementById("pluginToggle"), body: document.getElementById("pluginBody") },
   { prop: "hidden_open", toggle: document.getElementById("hiddenToggle"), body: document.getElementById("hiddenList") },
 ];
 function paintFolds() {
@@ -436,6 +449,7 @@ for (const f of folds) {
     view[f.prop] = !view[f.prop];
     if (!view.look_open) showWheel(false);
     if (!view.app_open) langList.hidden = true;
+    if (f.prop === "plugins_open" && view.plugins_open) loadPlugins(false);
     paintFolds();
     saveView();
     fitWindow(false);
@@ -498,7 +512,9 @@ function repaintTexts() {
   for (const r of rows.values()) {
     paintRow(r);
     if (!r.outList.hidden) paintAppOutputs(r);
+    if (!r.fxPick.hidden) paintFxPick(r);
   }
+  paintPluginSettings();
   lastHidden = "";
   refresh();
 }
@@ -663,12 +679,14 @@ function makeRow(app) {
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
-      <div class="app-head"><span class="app-name"></span><button class="hide-btn">${ICONS.eyeOff}</button><button class="out-btn" aria-expanded="false"></button><span class="pct"></span></div>
+      <div class="app-head"><span class="app-name"></span><button class="fx-btn" aria-expanded="false">${ICONS.puzzlePlus}</button><button class="hide-btn">${ICONS.eyeOff}</button><button class="out-btn" aria-expanded="false"></button><span class="pct"></span></div>
       <div class="slider-row">
         <button class="icon-btn mute"></button>
         <input type="range" min="0" max="100" step="1">
       </div>
       <div class="drawer app-out" hidden></div>
+      <div class="drawer app-fx-pick" hidden></div>
+      <div class="fx-list" hidden></div>
     </div>`;
   const r = {
     el,
@@ -680,7 +698,24 @@ function makeRow(app) {
     hideBtn: el.querySelector(".hide-btn"),
     outBtn: el.querySelector(".out-btn"),
     outList: el.querySelector(".app-out"),
+    fxBtn: el.querySelector(".fx-btn"),
+    fxPick: el.querySelector(".app-fx-pick"),
+    fxList: el.querySelector(".fx-list"),
+    fxKey: "",
   };
+  // Puzzleteil: Auswahl der aktivierten Plugins unter dem Regler auf- und zuklappen
+  r.fxBtn.addEventListener("click", () => {
+    const open = r.fxPick.hidden;
+    closeDrawers();
+    r.fxPick.hidden = !open;
+    r.fxBtn.classList.toggle("active", open);
+    r.fxBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      paintFxPick(r);
+      loadPlugins(false).then(() => !r.fxPick.hidden && paintFxPick(r));
+    }
+    fitWindow(false);
+  });
   // Eigenes Ausgabegerät: Liste unter dem Regler auf- und zuklappen
   r.outBtn.addEventListener("click", () => {
     const open = r.outList.hidden;
@@ -731,10 +766,13 @@ function paintRow(r) {
   r.mute.innerHTML = speakerIcon(a.muted, a.volume);
   r.mute.title = a.muted ? t("sound.unmute") : t("sound.mute");
   r.mute.setAttribute("aria-label", r.mute.title);
+  r.fxBtn.title = t("plugins.add");
+  r.fxBtn.setAttribute("aria-label", t("plugins.addNamed", { name }));
   r.hideBtn.title = t("app.hide");
   r.hideBtn.setAttribute("aria-label", t("app.hideNamed", { name }));
   r.el.classList.toggle("muted", a.muted);
   paintOutButton(r);
+  paintFx(r);
   r.el.classList.toggle("idle", !a.playing && !isSystem);
   r.el.title = isSystem ? t("app.systemHint") : a.playing ? "" : t("app.idleHint");
 }
@@ -809,6 +847,182 @@ rememberBtn.addEventListener("click", async () => {
   try { await invoke("set_remember_outputs", { on: remember }); } catch (e) { flashError(String(e)); }
 });
 
+// ---------- Plugins (Audio Units) ----------
+// In den Einstellungen aktiviert man gefundene Plugins; beim Puzzleteil einer App stehen
+// nur diese zur Wahl. Gewählte Plugins stehen unter dem Regler, ein Klick öffnet ihr Fenster.
+const MAX_FX = 8;
+let plugins = null; // { remember, plugins: [{ id, name, maker, enabled }] }
+let pluginsLoading = null;
+function loadPlugins(rescan) {
+  if (pluginsLoading && !rescan) return pluginsLoading;
+  pluginsLoading = invoke("get_plugins", { rescan })
+    .then((list) => {
+      plugins = list;
+      paintPluginSettings();
+    })
+    .catch((e) => flashError(String(e)))
+    .finally(() => (pluginsLoading = null));
+  return pluginsLoading;
+}
+
+const pluginList = document.getElementById("pluginList");
+const pluginCount = document.getElementById("pluginCount");
+const rescanBtn = document.getElementById("rescanBtn");
+const rememberFxBtn = document.getElementById("rememberFxBtn");
+function paintPluginSettings() {
+  if (!plugins) return;
+  setSwitch(rememberFxBtn, plugins.remember);
+  const all = plugins.plugins;
+  const items = [];
+  let maker = null;
+  for (const p of all) {
+    if (p.maker !== maker) {
+      maker = p.maker;
+      const g = document.createElement("div");
+      g.className = "fx-group";
+      g.textContent = maker || "—";
+      items.push(g);
+    }
+    const b = document.createElement("button");
+    b.className = "drawer-item";
+    b.setAttribute("role", "switch");
+    b.innerHTML = '<span class="item-name"></span><span class="switch" aria-hidden="true"></span>';
+    b.querySelector(".item-name").textContent = p.name;
+    b.title = p.maker ? p.name + " · " + p.maker : p.name;
+    setSwitch(b, p.enabled);
+    b.addEventListener("click", async () => {
+      p.enabled = !p.enabled;
+      setSwitch(b, p.enabled);
+      paintPluginCount();
+      try { await invoke("set_plugin_enabled", { id: p.id, on: p.enabled }); } catch (e) { flashError(String(e)); }
+    });
+    items.push(b);
+  }
+  if (!all.length) {
+    const n = document.createElement("div");
+    n.className = "fx-note";
+    n.textContent = t("plugins.none");
+    items.push(n);
+  }
+  pluginList.replaceChildren(...items);
+  paintPluginCount();
+  scheduleGlass();
+}
+function paintPluginCount() {
+  if (!plugins) return;
+  const found = plugins.plugins.length;
+  const active = plugins.plugins.filter((p) => p.enabled).length;
+  pluginCount.textContent = found ? t("plugins.count", { found, active }) : "";
+}
+rememberFxBtn.addEventListener("click", async () => {
+  if (!plugins) return;
+  plugins.remember = !plugins.remember;
+  setSwitch(rememberFxBtn, plugins.remember);
+  try { await invoke("set_remember_plugins", { on: plugins.remember }); } catch (e) { flashError(String(e)); }
+});
+rescanBtn.addEventListener("click", async () => {
+  rescanBtn.disabled = true;
+  await loadPlugins(true);
+  rescanBtn.disabled = false;
+  refresh();
+});
+
+// Auswahl beim Puzzleteil: nur aktivierte Plugins, schon gewählte sind markiert.
+function paintFxPick(r) {
+  const a = r.app;
+  const used = new Set((a.fx || []).map((f) => f.id));
+  const enabled = plugins ? plugins.plugins.filter((p) => p.enabled) : [];
+  const full = (a.fx || []).length >= MAX_FX;
+  const items = enabled.map((p) => {
+    const inside = used.has(p.id);
+    const b = document.createElement("button");
+    b.className = "drawer-item compact" + (inside ? " current used" : "");
+    b.innerHTML = `<span class="item-icon">${ICONS.wave}</span><span class="item-name"><span></span><span class="item-hint"></span></span>`;
+    b.querySelector(".item-name span").textContent = p.name;
+    b.querySelector(".item-hint").textContent = inside ? (p.maker ? p.maker + " · " : "") + t("plugins.added") : p.maker;
+    if (inside || full) b.disabled = true;
+    b.addEventListener("click", async () => {
+      closeDrawers();
+      try {
+        await invoke("add_plugin", { key: a.key, id: p.id });
+      } catch (e) {
+        flashError(String(e));
+      }
+      refresh();
+    });
+    return b;
+  });
+  const note = document.createElement("div");
+  note.className = "fx-note";
+  note.textContent = !plugins ? "" : !enabled.length ? t("plugins.noneEnabled") : full ? t("plugins.full", { max: MAX_FX }) : t("plugins.pickHint");
+  r.fxPick.replaceChildren(...items, note);
+}
+
+// Gewählte Plugins einer App unter dem Regler (auf- und zuklappbar, wird gemerkt).
+function paintFx(r) {
+  const a = r.app;
+  const fx = a.fx || [];
+  const key = JSON.stringify([uiLang, a.fx_open, fx.map((f) => [f.id, f.name, f.maker, f.on, f.status])]);
+  if (key === r.fxKey) return;
+  r.fxKey = key;
+  r.fxList.hidden = fx.length === 0;
+  if (!fx.length) {
+    r.fxList.replaceChildren();
+    return;
+  }
+  const head = document.createElement("button");
+  head.className = "fx-head";
+  head.setAttribute("aria-expanded", String(!!a.fx_open));
+  head.innerHTML = `${ICONS.arrow}<span></span>`;
+  head.querySelector("span").textContent = t("plugins.list", { count: fx.length });
+  head.addEventListener("click", () => {
+    hold(a.key);
+    a.fx_open = !a.fx_open;
+    paintFx(r);
+    send("fxopen:" + a.key, "set_plugins_open", { key: a.key, open: a.fx_open });
+  });
+  const items = !a.fx_open ? [] : fx.map((f) => {
+    const el = document.createElement("div");
+    el.className = "fx-item" + (f.on ? "" : " off") + (f.status !== "ok" ? " " + f.status : "");
+    el.innerHTML = `<button class="fx-open"><span class="fx-ic">${ICONS.wave}</span><span class="fx-name"><span></span><small></small></span></button><button class="fx-mini power${f.on ? " on" : ""}">${ICONS.power}</button><button class="fx-mini remove">${ICONS.close}</button>`;
+    const open = el.querySelector(".fx-open");
+    open.querySelector(".fx-name span").textContent = f.name;
+    open.querySelector("small").textContent = f.maker;
+    const status = { missing: t("plugins.missing"), failed: t("plugins.failed"), loading: t("plugins.loading") }[f.status];
+    open.title = status || t("plugins.open", { name: f.name });
+    open.disabled = f.status === "missing";
+    open.addEventListener("click", async () => {
+      try {
+        await invoke("open_plugin", { key: a.key, id: f.id });
+      } catch (e) {
+        flashError(String(e));
+      }
+      refresh();
+    });
+    const power = el.querySelector(".power");
+    power.title = f.on ? t("plugins.turnOff") : t("plugins.turnOn");
+    power.setAttribute("aria-label", power.title + ": " + f.name);
+    power.addEventListener("click", () => {
+      hold(a.key);
+      f.on = !f.on;
+      paintFx(r);
+      send("fxon:" + a.key + "/" + f.id, "set_plugin_on", { key: a.key, id: f.id, on: f.on });
+    });
+    const remove = el.querySelector(".remove");
+    remove.title = t("plugins.remove");
+    remove.setAttribute("aria-label", remove.title + ": " + f.name);
+    remove.addEventListener("click", () => {
+      hold(a.key);
+      a.fx = a.fx.filter((x) => x.id !== f.id);
+      paintFx(r);
+      send("fxdel:" + a.key + "/" + f.id, "remove_plugin", { key: a.key, id: f.id });
+    });
+    return el;
+  });
+  r.fxList.replaceChildren(head, ...items);
+  scheduleGlass();
+}
+
 // ---------- Ausgeblendete Apps (im ⋯-Menü) ----------
 const hiddenSection = document.getElementById("hiddenSection");
 const hiddenList = document.getElementById("hiddenList");
@@ -880,6 +1094,7 @@ async function refreshInner() {
     else r.app.playing = app.playing;
     paintRow(r);
     if (!r.outList.hidden) paintAppOutputs(r);
+    if (!r.fxPick.hidden) paintFxPick(r);
     if (reorder || !r.el.isConnected) list.append(r.el);
   }
   reorder = false;
@@ -975,6 +1190,7 @@ Promise.all([
   paintLang();
   paintVersion();
   refresh();
+  loadPlugins(false);
   // Jede Sekunde aktualisieren, aber nur, solange das Fenster zu sehen ist.
   setInterval(() => {
     if (!document.hidden) refresh();

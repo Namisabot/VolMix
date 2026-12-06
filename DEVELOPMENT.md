@@ -7,8 +7,8 @@ install it is in the [README](README.md).
 
 | Folder | Contents |
 | --- | --- |
-| `volmix-core/` | The logic without any macOS code: which apps appear, when sound is routed, sound math, saving, window placement. Fully tested. |
-| `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons) |
+| `volmix-core/` | The logic without any macOS code: which apps appear, when sound is routed, sound math, plugin chains, saving, window placement. Fully tested. |
+| `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons, Audio Unit plugins) |
 | `src-tauri/` | The menu bar app (Tauri 2) |
 | `ui/` | The interface (HTML/CSS/JavaScript) |
 | `locales/` | All texts of the interface, one file per language (`de.json`, `en.json`) |
@@ -29,6 +29,31 @@ placeholders), and add the language to `Lang` in `volmix-core/src/i18n.rs`. The 
 tests check that every language has the same keys and placeholders as English, that
 every key the interface or the app uses exists, and that no text is left unused.
 
+## Plugins
+
+Plugins are split into a part that does not care about the plugin format and one
+adapter per format, so CLAP and VST3 can be added later without changing the rest.
+
+- `volmix-core/src/fx.rs`: what is chosen and how it is saved (`plugins.json`), and the
+  chain that runs in the audio thread. A plugin has an id with its format in front
+  (`au:aufx:nbeq:appl`; later `clap:…`, `vst3:…`). A loaded plugin is an `Effect`
+  (sound, called in the audio thread) plus a `Control` (saving its settings, opening
+  its window). The audio thread never waits: if the chain is being changed, one buffer
+  passes without plugins.
+- `volmix-core/src/mixer.rs`: loads and unloads plugins for running apps, at most two
+  per pass, never while the mixer is being created (that runs on the main thread). A
+  tap is needed as soon as a plugin is switched on. Settings are saved every 15 seconds
+  and when an app or VolMix quits.
+- `volmix-audio/src/plugin.rs`: the Audio Unit adapter. Finds effects with
+  `AVAudioUnitComponentManager` (Apple silicon only), loads them with
+  `AUAudioUnit`, renders stereo 32-bit float through the `renderBlock`, saves
+  `fullState` as a binary property list in Base64, and shows the plugin's own view (or
+  `AUGenericViewController`) in a window.
+
+A new format needs an adapter like `plugin.rs` that returns `PluginInfo` from a scan
+and `Loaded { effect, control }` for a `Slot`; the backend sends each id to the right
+adapter by its prefix.
+
 ## Building it yourself
 
 Needs a Mac with Rust and the Tauri command line:
@@ -48,10 +73,10 @@ real apps and audio devices it uses a simulated environment there (feature `test
 - **Start test:** every change is built on a Mac. The finished app is started there
   as a trial and may use at most 20 % CPU while idle.
 - **Soak test:** simulates long running times with many random events (apps start
-  and quit, sound, sliders, device changes, errors) and checks all rules after every
-  step.
+  and quit, sound, sliders, device changes, plugins added, removed, broken or
+  uninstalled, errors) and checks all rules after every step.
 - **Fuzzing:** feeds the logic with millions of random inputs, for example broken
-  settings files or unusual audio buffers. There are five targets: `settings_file`,
+  settings files, unusual audio buffers or plugins that return nonsense. There are five targets: `settings_file`,
   `audio_render`, `device_data`, `app_grouping`, `mixer_events`.
 
 ```sh

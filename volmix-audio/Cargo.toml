@@ -1,15 +1,19 @@
 [package]
 name = "volmix-audio"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 
 [dependencies]
 base64 = "0.23.1"
 block2 = "0.6"
 dirs = "7.0.0"
+dispatch2 = "0.3"
 libc = "0.2.191"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "objc2-core-foundation", "libc", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "objc2-core-foundation", "libc", "NSWorkspace", "NSApplication", "NSResponder", "NSView", "NSViewController", "NSWindow"] }
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AUAudioUnit", "AudioComponent", "AUComponent", "AudioUnitProperties", "AUParameters", "block2", "objc2-core-audio-types"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioUnitComponent", "AVAudioFormat", "AVAudioTypes", "objc2-audio-toolbox"] }
+objc2-core-audio-kit = { version = "0.3", default-features = false, features = ["std", "AUViewController", "AUGenericViewController", "objc2-app-kit", "objc2-audio-toolbox", "block2"] }
 objc2-core-audio = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"

@@ -1,7 +1,7 @@
 //! Der Mixer aus volmix-core mit der echten macOS-Umgebung, dazu der Systembereich
 //! (Ausgabegerät, Gesamtlautstärke).
 
-use volmix_core::mixer::{AppInfo, HiddenApp};
+use volmix_core::mixer::{AppInfo, HiddenApp, PluginList};
 use volmix_core::setting::{Output, Store};
 
 use crate::backend::CaBackend;
@@ -84,6 +84,41 @@ impl Mixer {
         self.inner.set_remember_outputs(on);
     }
 
+    /// Gefundene Plugins für die Einstellungen (`rescan`: vorher neu suchen).
+    pub fn plugins(&mut self, rescan: bool) -> PluginList {
+        objc2::rc::autoreleasepool(|_| self.inner.plugins(rescan))
+    }
+
+    pub fn set_plugin_enabled(&mut self, id: &str, on: bool) {
+        self.inner.set_plugin_enabled(id, on);
+    }
+
+    pub fn set_remember_plugins(&mut self, on: bool) {
+        self.inner.set_remember_plugins(on);
+    }
+
+    /// Plugin ans Ende der Kette einer App hängen (`false`: ging nicht).
+    pub fn add_plugin(&mut self, key: &str, id: &str) -> bool {
+        objc2::rc::autoreleasepool(|_| self.inner.add_plugin(key, id))
+    }
+
+    pub fn remove_plugin(&mut self, key: &str, id: &str) {
+        objc2::rc::autoreleasepool(|_| self.inner.remove_plugin(key, id));
+    }
+
+    pub fn set_plugin_on(&mut self, key: &str, id: &str, on: bool) {
+        objc2::rc::autoreleasepool(|_| self.inner.set_plugin_on(key, id, on));
+    }
+
+    pub fn set_plugins_open(&mut self, key: &str, open: bool) {
+        self.inner.set_plugins_open(key, open);
+    }
+
+    /// Fenster eines Plugins öffnen.
+    pub fn open_plugin(&mut self, key: &str, id: &str) -> Result<(), String> {
+        objc2::rc::autoreleasepool(|_| self.inner.open_plugin(key, id))
+    }
+
     /// Zustand des Systembereichs (Ausgabegerät, Gesamtlautstärke).
     pub fn output(&self) -> OutputState {
         system::state()
@@ -115,8 +150,9 @@ impl Mixer {
         }
     }
 
-    /// Vor dem Beenden: speichern und alle Umleitungen sauber entfernen.
+    /// Vor dem Beenden: Plugin-Einstellungen sichern, speichern und alle Umleitungen
+    /// sauber entfernen.
     pub fn shutdown(&mut self) {
-        self.inner.shutdown();
+        objc2::rc::autoreleasepool(|_| self.inner.shutdown());
     }
 }

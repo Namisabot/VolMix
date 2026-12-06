@@ -4,10 +4,12 @@
 //! lässt er sich mit einer simulierten Umgebung testen (siehe `fake`).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::fx::{Control, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
 use crate::grouping::{self, AppGroup, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
 use crate::setting::{Output, Setting, Store};
 
@@ -24,6 +26,52 @@ pub struct AppInfo {
     pub playing: bool,
     /// Eigenes Ausgabegerät (`None`: Systemausgabe)
     pub output: Option<AppOutput>,
+    /// Gewählte Plugins, in der Reihenfolge, in der der Ton durchläuft
+    pub fx: Vec<FxInfo>,
+    /// Plugin-Liste in der App-Bubble aufgeklappt?
+    pub fx_open: bool,
+}
+
+/// Ein Plugin in der Liste einer App, für die Oberfläche.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FxInfo {
+    pub id: String,
+    pub name: String,
+    pub maker: String,
+    pub on: bool,
+    pub status: FxStatus,
+}
+
+/// Wie es einem gewählten Plugin gerade geht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FxStatus {
+    /// Geladen (läuft, sobald die App Ton macht und es eingeschaltet ist).
+    Ok,
+    /// Wird gleich geladen.
+    Loading,
+    /// Nicht (mehr) auf dem Mac.
+    Missing,
+    /// Ließ sich nicht laden.
+    Failed,
+}
+
+/// Ein gefundenes Plugin für die Einstellungen.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PluginEntry {
+    pub id: String,
+    pub name: String,
+    pub maker: String,
+    /// In den Einstellungen aktiviert (steht beim Puzzleteil zur Wahl)
+    pub enabled: bool,
+}
+
+/// Alles für den Abschnitt „Plugins“ in den Einstellungen.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PluginList {
+    pub remember: bool,
+    /// Nach Hersteller und Name sortiert
+    pub plugins: Vec<PluginEntry>,
 }
 
 /// Das eigene Ausgabegerät einer App für die Oberfläche.
@@ -45,6 +93,7 @@ pub struct HiddenApp {
 }
 
 /// Eine aktive Umleitung für eine App. Beim Verwerfen (`Drop`) wird sie abgebaut.
+/// Der Ton läuft dabei durch die Plugin-Kette der App (leer: unverändert).
 pub trait TapHandle {
     /// Die Prozess-Objekte, auf die sie zeigt (um Änderungen zu erkennen).
     fn objects(&self) -> &[u32];
@@ -68,8 +117,13 @@ pub trait Backend: ProcEnv {
     fn app_icon(&mut self, pid: i32) -> Option<String>;
     fn system_icon(&mut self) -> Option<String>;
     /// Baut eine Umleitung für die Prozess-Objekte einer App, die auf dem Gerät
-    /// `output_uid` ausgibt.
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<Self::Tap, String>;
+    /// `output_uid` ausgibt. Der Ton läuft durch `chain`; die Umleitung stellt deren
+    /// Plugins auf die Abtastrate des Geräts ein ([`SharedChain::set_sample_rate`]).
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<Self::Tap, String>;
+    /// Alle Effekt-Plugins auf dem Mac, die VolMix laden kann.
+    fn plugins(&mut self) -> Vec<PluginInfo>;
+    /// Ein Plugin laden, mit seinen gespeicherten Einstellungen (`slot.state`).
+    fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String>;
     fn now(&self) -> Instant;
 }
 
@@ -81,6 +135,28 @@ pub const USER_RETRY: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Schlüssel für Fehler beim Ausgabegerät.
 const OUTPUT_ERROR_KEY: &str = "\u{0}output";
+/// Höchstens so viele Plugins pro Durchgang laden (beim Start mit vielen gemerkten).
+pub const MAX_NEW_LOADS_PER_REFRESH: usize = 2;
+/// So oft werden die Einstellungen geladener Plugins gesichert.
+pub const SAVE_STATES_EVERY: Duration = Duration::from_secs(15);
+
+/// Ein geladenes Plugin einer App (die Bedienseite; der Tonteil steckt in der Kette).
+struct LoadedFx {
+    id: String,
+    on: bool,
+    control: Box<dyn Control>,
+}
+
+/// Die laufenden Plugins einer App. Bleibt bestehen, solange die App läuft, damit die
+/// Umleitung immer dieselbe Kette benutzt.
+#[derive(Default)]
+struct FxRuntime {
+    chain: Arc<SharedChain>,
+    /// In derselben Reihenfolge wie in der Kette.
+    loaded: Vec<LoadedFx>,
+    /// Ließen sich nicht laden: erst wieder versuchen, wenn der Nutzer etwas tut.
+    failed: HashSet<String>,
+}
 
 /// Welche Ausgabegeräte gerade da sind (einmal pro Durchgang gelesen).
 struct Outputs {
@@ -122,10 +198,24 @@ pub struct Mixer<B: Backend> {
     new_taps: usize,
     /// Ausgabegeräte, die beim letzten Durchgang da waren.
     connected: HashSet<String>,
+    /// Laufende Plugins pro App.
+    fx: HashMap<String, FxRuntime>,
+    /// Gefundene Plugins und ihre Kennungen.
+    plugins: Vec<PluginInfo>,
+    installed: HashSet<String>,
+    /// Neu geladene Plugins im aktuellen Durchgang.
+    new_loads: usize,
+    /// Wann die Plugin-Einstellungen zuletzt gesichert wurden.
+    states_saved: Instant,
+    /// Erst nach dem ersten Durchgang Plugins laden: [`Mixer::new`] läuft oft im
+    /// Haupt-Thread, und dort darf nicht auf ein Plugin gewartet werden.
+    loads_allowed: bool,
 }
 
 impl<B: Backend> Mixer<B> {
-    pub fn new(backend: B, store: Store, own_pid: i32, own_bundle: &str) -> Self {
+    pub fn new(mut backend: B, store: Store, own_pid: i32, own_bundle: &str) -> Self {
+        let states_saved = backend.now();
+        let plugins = backend.plugins();
         let mut m = Self {
             backend,
             store,
@@ -141,8 +231,16 @@ impl<B: Backend> Mixer<B> {
             errors: HashMap::new(),
             new_taps: 0,
             connected: HashSet::new(),
+            fx: HashMap::new(),
+            installed: HashSet::new(),
+            plugins: Vec::new(),
+            new_loads: 0,
+            states_saved,
+            loads_allowed: false,
         };
+        m.set_plugins(plugins);
         m.refresh();
+        m.loads_allowed = true;
         m
     }
 
@@ -159,20 +257,27 @@ impl<B: Backend> Mixer<B> {
         self.groups = grouping::with_regular_apps(groups, &regular);
         self.regular = regular.into_iter().map(|(k, _)| k).collect();
 
-        // Beendete Apps vergessen (hält den Speicher klein).
+        // Beendete Apps vergessen (hält den Speicher klein). Ihre Plugins vorher sichern.
         let live: HashSet<String> = self.groups.iter().map(|g| g.key.clone()).collect();
+        let gone: Vec<String> = self.fx.keys().filter(|k| !live.contains(*k)).cloned().collect();
+        for key in gone {
+            self.save_states_of(&key);
+            self.fx.remove(&key);
+        }
         self.taps.retain(|k, _| live.contains(k));
         self.failures.retain(|k, _| live.contains(k));
         self.errors.retain(|k, _| k == OUTPUT_ERROR_KEY || live.contains(k));
         self.names.retain(|k, _| live.contains(k));
         self.icons.retain(|k, _| live.contains(k));
         self.seen_playing.retain(|k| live.contains(k));
-        // Ohne „merken“ gilt ein eigenes Gerät nur, solange die App läuft.
+        // Ohne „merken“ gelten ein eigenes Gerät und Plugins nur, solange die App läuft.
         self.store.forget_outputs_except(&live);
+        self.store.update_fx(|c| c.forget_except(&live));
 
         let outs = self.outputs();
         self.connected = outs.available.clone();
         self.new_taps = 0;
+        self.new_loads = 0;
         for g in self.groups.clone() {
             if g.running_output {
                 self.seen_playing.insert(g.key.clone());
@@ -190,7 +295,13 @@ impl<B: Backend> Mixer<B> {
                 let icon = if is_system { self.backend.system_icon() } else { self.backend.app_icon(g.main_pid) };
                 self.icons.insert(g.key.clone(), icon.unwrap_or_default());
             }
+            self.sync_fx(&g.key, false);
             self.reconcile(&g, &outs, false);
+        }
+        let now = self.backend.now();
+        if now.saturating_duration_since(self.states_saved) >= SAVE_STATES_EVERY {
+            self.save_plugin_states();
+            self.states_saved = now;
         }
     }
 
@@ -211,8 +322,9 @@ impl<B: Backend> Mixer<B> {
     fn reconcile(&mut self, g: &AppGroup, outs: &Outputs, by_user: bool) {
         let setting = self.store.get(&g.key);
         let uid = self.target(&g.key, outs).to_string();
-        // Nichts zu tun: App auf 100 % und auf der Systemausgabe, oder (noch) ohne Ton-Prozess.
-        if (setting.is_neutral() && uid == outs.default) || g.objects.is_empty() {
+        // Nichts zu tun: App auf 100 %, auf der Systemausgabe und ohne eingeschaltete
+        // Plugins, oder (noch) ohne Ton-Prozess.
+        if (setting.is_neutral() && uid == outs.default && !self.fx_running(&g.key)) || g.objects.is_empty() {
             self.taps.remove(&g.key);
             self.failures.remove(&g.key);
             self.errors.remove(&g.key);
@@ -237,7 +349,8 @@ impl<B: Backend> Mixer<B> {
             return; // im nächsten Durchgang
         }
         self.new_taps += 1;
-        match self.backend.create_tap(&g.key, &g.objects, setting.gain(), &uid) {
+        let chain = self.fx.entry(g.key.clone()).or_default().chain.clone();
+        match self.backend.create_tap(&g.key, &g.objects, setting.gain(), &uid, &chain) {
             Ok(t) => {
                 self.taps.insert(g.key.clone(), t);
                 self.failures.remove(&g.key);
@@ -274,6 +387,7 @@ impl<B: Backend> Mixer<B> {
                     name: o.name.clone(),
                     connected: self.connected.contains(&o.uid),
                 });
+                let fx_app = self.store.fx().app(&g.key);
                 AppInfo {
                     key: g.key.clone(),
                     name: self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key)),
@@ -282,6 +396,8 @@ impl<B: Backend> Mixer<B> {
                     muted: s.muted,
                     playing: g.running_output,
                     output,
+                    fx: fx_app.map(|a| a.chain.iter().map(|slot| self.fx_info(&g.key, slot)).collect()).unwrap_or_default(),
+                    fx_open: fx_app.is_some_and(|a| a.open),
                 }
             })
             .collect();
@@ -370,10 +486,239 @@ impl<B: Backend> Mixer<B> {
         }
     }
 
-    /// Vor dem Beenden: speichern und alle Umleitungen sauber entfernen.
+    /// Vor dem Beenden: Plugin-Einstellungen sichern, speichern und alle Umleitungen
+    /// sauber entfernen.
     pub fn shutdown(&mut self) {
+        self.save_plugin_states();
         self.store.flush();
         self.taps.clear();
+        self.fx.clear();
+    }
+
+    // ---------- Plugins ----------
+
+    fn set_plugins(&mut self, mut plugins: Vec<PluginInfo>) {
+        plugins.retain(|p| crate::fx::valid_id(&p.id));
+        plugins.sort_by(|a, b| {
+            (a.maker.to_lowercase(), a.name.to_lowercase(), &a.id).cmp(&(b.maker.to_lowercase(), b.name.to_lowercase(), &b.id))
+        });
+        plugins.dedup_by(|a, b| a.id == b.id);
+        self.installed = plugins.iter().map(|p| p.id.clone()).collect();
+        self.plugins = plugins;
+    }
+
+    /// Die gefundenen Plugins für die Einstellungen. `rescan`: vorher neu suchen (dabei
+    /// werden auch Plugins, die sich nicht laden ließen, wieder versucht).
+    pub fn plugins(&mut self, rescan: bool) -> PluginList {
+        if rescan {
+            let found = self.backend.plugins();
+            self.set_plugins(found);
+            for rt in self.fx.values_mut() {
+                rt.failed.clear();
+            }
+            // Gleich anpassen: Verschwundene entladen, Neue laden.
+            self.refresh();
+        }
+        let enabled = &self.store.fx().enabled;
+        let plugins = self
+            .plugins
+            .iter()
+            .map(|p| PluginEntry { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), enabled: enabled.contains(&p.id) })
+            .collect();
+        PluginList { remember: self.store.fx().remember, plugins }
+    }
+
+    /// Plugin in den Einstellungen aktivieren (steht dann beim Puzzleteil zur Wahl).
+    pub fn set_plugin_enabled(&mut self, id: &str, on: bool) {
+        self.store.update_fx(|c| c.set_enabled(id, on));
+    }
+
+    /// Plugins pro App über das Beenden hinaus merken (Standard) oder nicht.
+    pub fn set_remember_plugins(&mut self, on: bool) {
+        self.store.update_fx(|c| std::mem::replace(&mut c.remember, on) != on);
+    }
+
+    fn is_live(&self, key: &str) -> bool {
+        self.groups.iter().any(|g| g.key == key)
+    }
+
+    /// Plugin ans Ende der Kette einer App hängen. `false`, wenn das nicht geht (nicht
+    /// gefunden, schon drin, Kette voll, oder ohne „merken“ eine App, die nicht läuft).
+    pub fn add_plugin(&mut self, key: &str, id: &str) -> bool {
+        let Some(info) = self.plugins.iter().find(|p| p.id == id).cloned() else { return false };
+        if key.is_empty() || (!self.store.fx().remember && !self.is_live(key)) {
+            return false;
+        }
+        let mut app = self.store.fx().app(key).cloned().unwrap_or_default();
+        if app.chain.len() >= MAX_SLOTS || app.chain.iter().any(|s| s.id == id) {
+            return false;
+        }
+        app.chain.push(Slot { id: info.id, name: info.name, maker: info.maker, on: true, state: None });
+        app.open = true;
+        self.store.update_fx(|c| c.set_app(key, app));
+        self.fx_changed(key, id);
+        true
+    }
+
+    /// Plugin aus der Kette einer App nehmen (sein Fenster schließt sich).
+    pub fn remove_plugin(&mut self, key: &str, id: &str) {
+        let Some(mut app) = self.store.fx().app(key).cloned() else { return };
+        app.chain.retain(|s| s.id != id);
+        self.store.update_fx(|c| c.set_app(key, app));
+        self.fx_changed(key, id);
+    }
+
+    /// Plugin einer App ein- oder ausschalten (aus: Ton geht unverändert vorbei).
+    pub fn set_plugin_on(&mut self, key: &str, id: &str, on: bool) {
+        let Some(mut app) = self.store.fx().app(key).cloned() else { return };
+        let Some(slot) = app.chain.iter_mut().find(|s| s.id == id) else { return };
+        slot.on = on;
+        self.store.update_fx(|c| c.set_app(key, app));
+        self.fx_changed(key, id);
+    }
+
+    /// Plugin-Liste in der App-Bubble auf- oder zuklappen.
+    pub fn set_plugins_open(&mut self, key: &str, open: bool) {
+        let Some(mut app) = self.store.fx().app(key).cloned() else { return };
+        app.open = open;
+        self.store.update_fx(|c| c.set_app(key, app));
+    }
+
+    /// Fenster eines Plugins öffnen (lädt es nötigenfalls).
+    pub fn open_plugin(&mut self, key: &str, id: &str) -> Result<(), String> {
+        let Some(slot) = self.store.fx().app(key).and_then(|a| a.chain.iter().find(|s| s.id == id)).cloned() else {
+            return Err(crate::i18n::text("error.pluginGone", &[]));
+        };
+        let failed = || crate::i18n::text("error.pluginLoad", &[("name", &slot.name)]);
+        if !self.is_live(key) || !self.installed.contains(id) {
+            return Err(failed());
+        }
+        if let Some(rt) = self.fx.get_mut(key) {
+            rt.failed.remove(id);
+        }
+        self.sync_fx(key, true);
+        let app = self.names.get(key).cloned().unwrap_or_else(|| fallback_name(key));
+        let title = format!("{} – {app}", slot.name);
+        match self.fx.get(key).and_then(|rt| rt.loaded.iter().find(|l| l.id == id)) {
+            Some(l) => l.control.open_window(&title),
+            None => Err(failed()),
+        }
+    }
+
+    /// Einstellungen aller geladenen Plugins sichern (gespeichert wird beim nächsten
+    /// Durchgang, wenn sich etwas geändert hat).
+    pub fn save_plugin_states(&mut self) {
+        let keys: Vec<String> = self.fx.keys().cloned().collect();
+        for key in keys {
+            self.save_states_of(&key);
+        }
+    }
+
+    fn save_states_of(&mut self, key: &str) {
+        let Some(rt) = self.fx.get(key) else { return };
+        let states: Vec<(String, Option<String>)> = rt.loaded.iter().map(|l| (l.id.clone(), l.control.state())).collect();
+        self.store.update_fx(|c| states.into_iter().fold(false, |changed, (id, st)| c.set_state(key, &id, st) | changed));
+    }
+
+    /// Nach einer Änderung durch den Nutzer: Plugins und Umleitung der App sofort anpassen.
+    fn fx_changed(&mut self, key: &str, id: &str) {
+        if let Some(rt) = self.fx.get_mut(key) {
+            rt.failed.remove(id);
+        }
+        if self.is_live(key) {
+            self.sync_fx(key, true);
+        }
+        self.reconcile_now(key);
+    }
+
+    /// Läuft für die App mindestens ein eingeschaltetes Plugin?
+    fn fx_running(&self, key: &str) -> bool {
+        self.fx.get(key).is_some_and(|rt| rt.loaded.iter().any(|l| l.on))
+    }
+
+    /// Lädt und entlädt die Plugins einer laufenden App passend zu ihrer Liste. Die Kette
+    /// wird nur gesperrt, wenn sich wirklich etwas ändert (der Audio-Thread läuft sonst
+    /// für einen Puffer ohne Plugins).
+    fn sync_fx(&mut self, key: &str, by_user: bool) {
+        let want: Vec<Slot> = self
+            .store
+            .fx()
+            .app(key)
+            .map(|a| a.chain.iter().filter(|s| self.installed.contains(&s.id)).cloned().collect())
+            .unwrap_or_default();
+        let Some(mut rt) = self.fx.remove(key).or_else(|| (!want.is_empty()).then(FxRuntime::default)) else { return };
+        // 1. Weg, was nicht mehr in der Liste steht (oder nicht mehr auf dem Mac ist).
+        let mut i = 0;
+        while i < rt.loaded.len() {
+            if want.iter().any(|s| s.id == rt.loaded[i].id) {
+                i += 1;
+                continue;
+            }
+            let gone = rt.loaded.remove(i);
+            let state = gone.control.state();
+            self.store.update_fx(|c| c.set_state(key, &gone.id, state));
+            let effect = rt.chain.with(|c| c.remove(i));
+            drop((effect, gone)); // außerhalb der Sperre: Entladen kann dauern
+        }
+        // 2. Fehlendes laden, an seiner Stelle in der Liste.
+        for (n, s) in want.iter().enumerate() {
+            if rt.loaded.iter().any(|l| l.id == s.id) || rt.failed.contains(&s.id) {
+                continue;
+            }
+            if !self.loads_allowed || (!by_user && self.new_loads >= MAX_NEW_LOADS_PER_REFRESH) {
+                break; // im nächsten Durchgang
+            }
+            self.new_loads += 1;
+            match self.backend.load_plugin(s) {
+                Ok(Loaded { effect, control }) => {
+                    let before: HashSet<&str> = want[..n].iter().map(|w| w.id.as_str()).collect();
+                    let at = rt.loaded.iter().take_while(|l| before.contains(l.id.as_str())).count();
+                    rt.chain.with(|c| c.insert(at, effect, s.on));
+                    rt.loaded.insert(at, LoadedFx { id: s.id.clone(), on: s.on, control });
+                }
+                Err(_) => {
+                    rt.failed.insert(s.id.clone());
+                }
+            }
+        }
+        // 3. Ein/Aus angleichen.
+        for (i, l) in rt.loaded.iter_mut().enumerate() {
+            let on = want.iter().any(|s| s.id == l.id && s.on);
+            if l.on != on {
+                l.on = on;
+                rt.chain.with(|c| c.set_on(i, on));
+            }
+        }
+        self.fx.insert(key.to_string(), rt);
+    }
+
+    fn fx_info(&self, key: &str, slot: &Slot) -> FxInfo {
+        let rt = self.fx.get(key);
+        let status = if !self.installed.contains(&slot.id) {
+            FxStatus::Missing
+        } else if rt.is_some_and(|rt| rt.failed.contains(&slot.id)) {
+            FxStatus::Failed
+        } else if rt.is_some_and(|rt| rt.loaded.iter().any(|l| l.id == slot.id)) {
+            FxStatus::Ok
+        } else {
+            FxStatus::Loading
+        };
+        FxInfo { id: slot.id.clone(), name: slot.name.clone(), maker: slot.maker.clone(), on: slot.on, status }
+    }
+
+    /// Die Plugin-Kette einer App, falls sie eine hat (für Tests).
+    pub fn chain(&self, key: &str) -> Option<&Arc<SharedChain>> {
+        self.fx.get(key).map(|rt| &rt.chain)
+    }
+
+    /// Kennungen der geladenen Plugins einer App, in Ketten-Reihenfolge (für Tests).
+    pub fn loaded_plugins(&self, key: &str) -> Vec<&str> {
+        self.fx.get(key).map(|rt| rt.loaded.iter().map(|l| l.id.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// Alle geladenen Plugins zusammen (für Tests: darf nicht lecken).
+    pub fn loaded_plugin_count(&self) -> usize {
+        self.fx.values().map(|rt| rt.loaded.len()).sum()
     }
 
     pub fn backend(&self) -> &B {
@@ -408,7 +753,8 @@ impl<B: Backend> Mixer<B> {
 
     /// Größe der inneren Merklisten (für Tests: darf nicht endlos wachsen).
     pub fn memory_footprint(&self) -> usize {
-        self.names.len().max(self.icons.len()).max(self.seen_playing.len()).max(self.failures.len())
+        let most = self.names.len().max(self.icons.len()).max(self.seen_playing.len()).max(self.failures.len());
+        most.max(self.fx.len())
     }
 
     /// Wird für diese App gerade wegen eines Fehlers pausiert?
@@ -538,6 +884,163 @@ mod tests {
         assert!(m.tap("a.app").is_none());
         assert!(m.apps()[0].output.is_none());
         assert_eq!(m.backend().live_taps(), 0);
+    }
+
+    #[test]
+    fn plugins_per_app() {
+        use crate::fake::PLUGINS;
+        let (eq, verb, delay) = (PLUGINS[0].0, PLUGINS[1].0, PLUGINS[2].0);
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        let mut m = mixer(b);
+
+        // Einstellungen: alle gefundenen, nach Hersteller sortiert, keins aktiviert
+        let list = m.plugins(false);
+        assert!(list.remember);
+        let makers: Vec<&str> = list.plugins.iter().map(|p| p.maker.as_str()).collect();
+        assert_eq!(makers, ["Fake Audio", "Fake Audio", "Other"]);
+        assert!(list.plugins.iter().all(|p| !p.enabled));
+        m.set_plugin_enabled(eq, true);
+        assert!(m.plugins(false).plugins.iter().any(|p| p.id == eq && p.enabled));
+
+        // Hinzufügen: sofort geladen, Liste aufgeklappt, Umleitung trotz 100 %
+        assert!(m.add_plugin("a.app", eq));
+        assert!(!m.add_plugin("a.app", eq), "schon drin");
+        assert!(!m.add_plugin("a.app", "au:aufx:none:none"), "nicht installiert");
+        assert!(!m.add_plugin("", eq));
+        let a = &m.apps()[0];
+        assert!(a.fx_open);
+        assert_eq!(a.fx.len(), 1);
+        assert_eq!((a.fx[0].name.as_str(), a.fx[0].on, a.fx[0].status), ("EQ", true, FxStatus::Ok));
+        let t = m.tap("a.app").expect("Umleitung für das Plugin");
+        assert_eq!(t.render(&[0.5, -0.5]), [0.25, -0.25]);
+        // Zweites Plugin: läuft dahinter
+        assert!(m.add_plugin("a.app", delay));
+        assert_eq!(m.loaded_plugins("a.app"), [eq, delay]);
+        assert_eq!(m.tap("a.app").unwrap().render(&[0.5, -0.5]), [0.5, -0.5]);
+        m.set_volume("a.app", 0.5);
+        assert_eq!(m.tap("a.app").unwrap().render(&[1.0, 1.0]), [0.25, 0.25]);
+        m.set_volume("a.app", 1.0);
+
+        // Ausschalten: Ton geht vorbei; alle aus bei 100 %: keine Umleitung mehr
+        m.set_plugin_on("a.app", delay, false);
+        assert_eq!(m.tap("a.app").unwrap().render(&[0.5, -0.5]), [0.25, -0.25]);
+        m.set_plugin_on("a.app", eq, false);
+        assert!(m.tap("a.app").is_none());
+        assert_eq!(m.loaded_plugins("a.app").len(), 2, "bleiben geladen, Fenster geht weiter");
+        m.set_plugin_on("a.app", eq, true);
+        assert!(m.tap("a.app").is_some());
+
+        // Zuklappen wird gemerkt; Fenster öffnen mit Plugin- und App-Namen
+        m.set_plugins_open("a.app", false);
+        assert!(!m.apps()[0].fx_open);
+        assert!(m.open_plugin("a.app", eq).is_ok());
+        assert_eq!(m.backend().windows.lock().unwrap().as_slice(), ["EQ – A"]);
+        assert!(m.open_plugin("a.app", "au:aufx:none:none").is_err());
+        assert!(m.open_plugin("b.app", eq).is_err());
+
+        // Einstellungen werden regelmäßig gesichert
+        m.backend().tweaks.store(3, std::sync::atomic::Ordering::Relaxed);
+        m.backend_mut().advance(SAVE_STATES_EVERY);
+        m.refresh();
+        let state = |m: &Mixer<FakeBackend>, id: &str| {
+            m.store().fx().app("a.app").and_then(|a| a.chain.iter().find(|s| s.id == id)).and_then(|s| s.state.clone())
+        };
+        assert_eq!(state(&m, eq).as_deref(), Some("au:aufx:eqlz:fake#3"));
+        // … und beim Beenden der App; beim nächsten Start kommen sie wieder mit
+        m.backend().tweaks.store(4, std::sync::atomic::Ordering::Relaxed);
+        m.backend_mut().remove_app(10);
+        m.refresh();
+        assert_eq!(m.loaded_plugin_count(), 0);
+        assert_eq!(m.backend().live_plugins(), 0);
+        assert_eq!(state(&m, eq).as_deref(), Some("au:aufx:eqlz:fake#4"));
+        m.backend_mut().loads.clear();
+        m.backend_mut().add_app(10, Some("a.app"), true, "A");
+        m.backend_mut().add_proc(10, 10, "a.app", true);
+        m.refresh();
+        assert_eq!(m.backend().loads[0], (eq.to_string(), Some("au:aufx:eqlz:fake#4".to_string())));
+        assert_eq!(m.loaded_plugins("a.app"), [eq, delay]);
+
+        // Kaputtes Plugin: „Failed“, kein neuer Versuch bei jedem Durchgang
+        m.backend_mut().broken_plugins.insert(verb.to_string());
+        assert!(m.add_plugin("a.app", verb));
+        assert_eq!(m.apps()[0].fx[2].status, FxStatus::Failed);
+        let loads = m.backend().loads.len();
+        m.refresh();
+        m.refresh();
+        assert_eq!(m.backend().loads.len(), loads);
+        // Der Nutzer versucht es erneut (Einschalten oder Fenster): neuer Versuch
+        m.backend_mut().broken_plugins.clear();
+        m.set_plugin_on("a.app", verb, true);
+        assert_eq!(m.loaded_plugins("a.app"), [eq, delay, verb]);
+
+        // Deinstalliert: „Missing“, entladen, Einstellungen vorher gesichert
+        m.backend().tweaks.store(5, std::sync::atomic::Ordering::Relaxed);
+        m.backend_mut().plugins.retain(|p| p.id != delay);
+        m.plugins(true);
+        assert_eq!(m.loaded_plugins("a.app"), [eq, verb]);
+        assert_eq!(m.apps()[0].fx[1].status, FxStatus::Missing);
+        assert_eq!(state(&m, delay).as_deref(), Some("au:aufx:dely:othr#5"));
+        // Wieder da: an seiner alten Stelle in der Kette
+        m.backend_mut().plugins = FakeBackend::new().plugins;
+        m.plugins(true);
+        assert_eq!(m.loaded_plugins("a.app"), [eq, delay, verb]);
+
+        // Entfernen: entladen und aus der Liste
+        m.remove_plugin("a.app", delay);
+        assert_eq!(m.loaded_plugins("a.app"), [eq, verb]);
+        assert_eq!(m.apps()[0].fx.len(), 2);
+        m.remove_plugin("a.app", eq);
+        m.remove_plugin("a.app", verb);
+        assert!(m.apps()[0].fx.is_empty() && m.tap("a.app").is_none());
+        assert_eq!(m.backend().live_plugins(), 0);
+
+        // Ohne „merken“: nur solange die App läuft
+        m.set_remember_plugins(false);
+        assert!(!m.plugins(false).remember);
+        assert!(!m.add_plugin("b.app", eq), "läuft nicht");
+        assert!(m.add_plugin("a.app", eq));
+        m.backend_mut().remove_app(10);
+        m.refresh();
+        assert!(m.store().fx().app("a.app").is_none());
+        m.set_remember_plugins(true);
+        assert!(m.add_plugin("b.app", eq), "mit „merken“ auch für Apps, die gerade nicht laufen");
+        assert_eq!(m.loaded_plugin_count(), 0, "geladen wird erst, wenn sie läuft");
+
+        // Beenden: Einstellungen sichern, alles entladen
+        m.backend_mut().add_app(20, Some("b.app"), true, "B");
+        m.refresh();
+        assert_eq!(m.loaded_plugins("b.app"), [eq]);
+        m.backend().tweaks.store(9, std::sync::atomic::Ordering::Relaxed);
+        m.shutdown();
+        assert_eq!(m.backend().live_plugins(), 0);
+        let saved = m.store().fx().app("b.app").unwrap().chain[0].state.clone();
+        assert_eq!(saved.as_deref(), Some("au:aufx:eqlz:fake#9"));
+    }
+
+    #[test]
+    fn plugins_load_gradually_at_start() {
+        use crate::fake::PLUGINS;
+        let mut store = Store::open(None);
+        let mut b = FakeBackend::new();
+        for (i, key) in ["a.app", "b.app", "c.app"].into_iter().enumerate() {
+            let pid = 10 + i as i32;
+            b.add_app(pid, Some(key), true, key);
+            b.add_proc(pid, pid, key, true);
+            let chain = PLUGINS.iter().map(|p| Slot { id: p.0.into(), name: p.1.into(), maker: p.2.into(), on: true, state: None }).collect();
+            store.update_fx(|c| c.set_app(key, crate::fx::AppFx { open: false, chain }));
+        }
+        let mut m = Mixer::new(b, store, OWN_PID, OWN_BUNDLE);
+        assert_eq!(m.loaded_plugin_count(), 0, "nicht schon beim Erstellen (Haupt-Thread)");
+        assert!(m.apps().iter().flat_map(|a| a.fx.iter()).all(|f| f.status == FxStatus::Loading));
+        m.refresh();
+        assert_eq!(m.loaded_plugin_count(), MAX_NEW_LOADS_PER_REFRESH);
+        for _ in 0..5 {
+            m.refresh();
+        }
+        assert_eq!(m.loaded_plugin_count(), 9);
+        assert!(m.apps().iter().flat_map(|a| a.fx.iter()).all(|f| f.status == FxStatus::Ok));
     }
 
     #[test]

@@ -13,7 +13,7 @@ style of macOS Tahoe:
 - **System:** system sounds, alerts, Finder, Activity Monitor and other macOS
   services in one entry
 - **Apps:** every open app with its own slider, mute button and, if you like, its
-  own output device, even before it plays any sound. Apps that are playing sound are listed first when you open VolMix.
+  own output device and effects (plugins), even before it plays any sound. Apps that are playing sound are listed first when you open VolMix.
   The small arrow at the bottom of the Sound bubble shows and hides the list.
 
 Settings are saved per app and applied automatically as soon as the app plays sound,
@@ -71,6 +71,37 @@ external speakers and everything else on the Mac.
 - An app on its own device always runs through VolMix, also at 100 %. When VolMix
   quits, every app plays on the system output again.
 
+## Plugins (effects per app)
+
+New in version 0.8.0. Give an app its own effects, for example an equalizer, reverb or
+delay. The effects are **Audio Unit** plugins, the plugin format built into macOS, so
+VolMix itself stays small. macOS already brings a set of its own (such as AUNBandEQ,
+AUMatrixReverb, AUDelay and AUPeakLimiter), and plugins from other makers work too.
+
+- **Enable plugins:** click **⋯** in the Sound bubble and expand **Plugins**. The list
+  shows every effect plugin on your Mac, sorted by maker. Switch on the ones you want
+  to use; only these are offered in the app bubbles. After installing new plugins,
+  click **Search again** („Neu suchen“). Plugins made only for Intel Macs are not
+  listed.
+- **Add a plugin to an app:** click the small puzzle piece with the "+" to the left of
+  the eye in the app's bubble and pick a plugin. Plugins the app already has are
+  marked **already added** („schon drin“). An app can have up to 8 plugins.
+- **Use it:** the app's plugins are listed under its slider as **Plugins · 2**, for
+  example. A click on that line collapses or expands the list, and VolMix remembers it.
+  Click a plugin's name to open its window; it stays open when VolMix closes. Plugins
+  without their own window get one with a slider for every setting. The power button
+  turns a plugin off (the sound passes by unchanged) and on again, **×** removes it.
+- The sound runs through the plugins from top to bottom, then the app's volume is
+  applied.
+- **Remember plugins per app** („Plugins pro App merken“) under **Plugins**, default
+  on: VolMix keeps each app's plugins and their settings, also after the app or VolMix
+  restarts. When it is off, the plugins only last while the app is running.
+- An app with a plugin switched on always runs through VolMix, also at 100 %. Some
+  plugins add a small delay.
+- If a plugin is no longer on your Mac, it stays in the list, greyed out, and comes
+  back with its settings once it is installed again.
+- Support for CLAP and VST3 plugins is planned for a later version.
+
 ## Changing the look
 
 New in version 0.6.0. The settings open as their own bubble to the left of the Sound
@@ -91,7 +122,8 @@ bubble, so you see every change right away.
   and on. When it is off, you only see the sliders, icons and text, with a soft shadow
   so they stay readable on any background.
 - **Expandable sections:** from version 0.7.0 the settings are grouped into
-  **App settings**, **Updates**, **Appearance** and **Hidden apps**. A click on a title
+  **App settings**, **Updates**, **Appearance**, **Plugins** (from 0.8.0) and
+  **Hidden apps**. A click on a title
   expands or collapses it. At first only **Updates** is open, and VolMix remembers how
   you left them. **Quit VolMix** always stays at the bottom.
 
@@ -126,13 +158,15 @@ updates with a valid signature. You can change this in the **⋯** settings unde
 
 ## How it works (short version)
 
-If an app is at 100 %, not muted and on the system output, VolMix doesn't touch it at
-all. As soon as you turn an app down, mute it or give it its own device, VolMix routes
-the sound of exactly this app through itself, lowers the volume if needed and plays it
-on the right device. When you set it back, the routing is removed again.
+If an app is at 100 %, not muted, on the system output and without plugins, VolMix
+doesn't touch it at all. As soon as you turn an app down, mute it, give it its own
+device or switch on a plugin, VolMix routes the sound of exactly this app through
+itself, runs it through the plugins, lowers the volume if needed and plays it on the
+right device. When you set it back, the routing is removed again.
 
 Saved volumes are kept in `~/Library/Application Support/VolMix/volumes.json`. Next to
 it are hidden apps in `hidden.json`, the output device per app in `outputs.json` (from 0.7.0),
+the plugins per app and their settings in `plugins.json` (from 0.8.0),
 the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
 and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).

@@ -1,12 +1,14 @@
 //! Die echte macOS-Umgebung für den Mixer aus volmix-core.
 
+use std::sync::Arc;
 use std::time::Instant;
 
+use volmix_core::fx::{Loaded, PluginInfo, SharedChain, Slot};
 use volmix_core::grouping::{AppMeta, ProcEnv, ProcInfo};
 use volmix_core::mixer::{Backend, TapHandle};
 
 use crate::tap::AppTap;
-use crate::{ca, icon, procs, system};
+use crate::{ca, icon, plugin, procs, system};
 
 pub struct CaBackend;
 
@@ -51,8 +53,16 @@ impl Backend for CaBackend {
         icon::system_icon_data_url()
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<AppTap, String> {
-        AppTap::new(key, objects, gain, output_uid).map_err(|e| e.to_string())
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<AppTap, String> {
+        AppTap::new(key, objects, gain, output_uid, chain.clone()).map_err(|e| e.to_string())
+    }
+
+    fn plugins(&mut self) -> Vec<PluginInfo> {
+        plugin::scan()
+    }
+
+    fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String> {
+        plugin::load(slot)
     }
 
     fn now(&self) -> Instant {

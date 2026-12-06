@@ -1,10 +1,12 @@
-//! Gespeicherte Einstellungen pro App (JSON-Dateien): Lautstärke, ausgeblendet und
-//! eigenes Ausgabegerät.
+//! Gespeicherte Einstellungen pro App (JSON-Dateien): Lautstärke, ausgeblendet,
+//! eigenes Ausgabegerät und Plugins.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use crate::fx::FxConfig;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct Setting {
@@ -116,6 +118,7 @@ pub fn parse_outputs(value: &serde_json::Value) -> BTreeMap<String, Output> {
 pub const VOLUMES_FILE: &str = "volumes.json";
 pub const HIDDEN_FILE: &str = "hidden.json";
 pub const OUTPUTS_FILE: &str = "outputs.json";
+pub const PLUGINS_FILE: &str = "plugins.json";
 
 #[derive(Debug, Default)]
 pub struct Store {
@@ -127,6 +130,8 @@ pub struct Store {
     outputs: BTreeMap<String, Output>,
     /// Eigene Ausgabegeräte über das Beenden hinaus merken?
     remember_outputs: bool,
+    /// Plugins: aktivierte, pro App gewählte, merken ja/nein.
+    fx: FxConfig,
     dir: Option<PathBuf>,
     /// Ungespeicherte Änderungen (gespeichert wird gebündelt, nicht bei jeder Reglerbewegung).
     dirty: bool,
@@ -140,7 +145,8 @@ impl Store {
         let settings = read(VOLUMES_FILE).map(|b| parse(&b)).unwrap_or_default();
         let hidden = read(HIDDEN_FILE).map(|b| parse_hidden(&b)).unwrap_or_default();
         let file = read(OUTPUTS_FILE).map(|b| parse_output_file(&b)).unwrap_or_default();
-        Self { settings, hidden, outputs: file.apps, remember_outputs: file.remember, dir, dirty: false }
+        let fx = read(PLUGINS_FILE).map(|b| FxConfig::parse(&b)).unwrap_or_default();
+        Self { settings, hidden, outputs: file.apps, remember_outputs: file.remember, fx, dir, dirty: false }
     }
 
     pub fn is_hidden(&self, key: &str) -> bool {
@@ -216,6 +222,17 @@ impl Store {
         self.dirty = true;
     }
 
+    pub fn fx(&self) -> &FxConfig {
+        &self.fx
+    }
+
+    /// Plugin-Einstellungen ändern; `f` gibt zurück, ob sich etwas geändert hat.
+    pub fn update_fx(&mut self, f: impl FnOnce(&mut FxConfig) -> bool) -> bool {
+        let changed = f(&mut self.fx);
+        self.dirty |= changed;
+        changed
+    }
+
     pub fn get(&self, key: &str) -> Setting {
         self.settings.get(key).copied().unwrap_or_default()
     }
@@ -273,7 +290,8 @@ impl Store {
         let a = write_atomic(&dir.join(VOLUMES_FILE), &self.to_json());
         let b = write_atomic(&dir.join(HIDDEN_FILE), &self.hidden_json());
         let c = write_atomic(&dir.join(OUTPUTS_FILE), &self.outputs_json());
-        a && b && c
+        let d = write_atomic(&dir.join(PLUGINS_FILE), &self.fx.to_json());
+        a && b && c && d
     }
 }
 
@@ -369,8 +387,11 @@ mod tests {
         st.set_hidden("com.apple.Terminal", "Terminal", true);
         let phones = Output { uid: "bt-1".into(), name: "Kopfhörer".into() };
         st.set_output("com.example.app", Some(phones.clone()));
+        assert!(st.update_fx(|c| c.set_enabled("au:aufx:nbeq:appl", true)));
+        assert!(!st.update_fx(|c| c.set_enabled("au:aufx:nbeq:appl", true)));
         assert!(st.flush());
         assert!(sub.join(VOLUMES_FILE).exists() && sub.join(HIDDEN_FILE).exists() && sub.join(OUTPUTS_FILE).exists());
+        assert!(sub.join(PLUGINS_FILE).exists());
         assert!(!sub.join("volumes.json.tmp").exists());
 
         let st2 = Store::open(Some(sub.clone()));
@@ -378,12 +399,15 @@ mod tests {
         assert!(st2.is_hidden("com.apple.Terminal"));
         assert_eq!(st2.hidden(), vec![("com.apple.Terminal".to_string(), "Terminal".to_string())]);
         assert_eq!(st2.output("com.example.app"), Some(&phones));
+        assert!(st2.fx().enabled.contains("au:aufx:nbeq:appl"));
 
         std::fs::write(sub.join(VOLUMES_FILE), b"{ kaputt").unwrap();
         std::fs::write(sub.join(HIDDEN_FILE), b"[]").unwrap();
         std::fs::write(sub.join(OUTPUTS_FILE), b"null").unwrap();
+        std::fs::write(sub.join(PLUGINS_FILE), b"\xff").unwrap();
         let st3 = Store::open(Some(sub.clone()));
         assert!(st3.is_empty() && st3.hidden().is_empty() && st3.output("com.example.app").is_none());
+        assert_eq!(st3.fx(), &FxConfig::default());
 
         // Speichern in einen "Ordner", der eine Datei ist, schlägt fehl, ohne Absturz.
         let blocked = dir.join("datei");

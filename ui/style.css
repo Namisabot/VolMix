@@ -223,6 +223,51 @@ input[type="range"]:disabled { opacity: 0.4; }
   background: var(--danger);
 }
 .app .app-out { margin-top: 8px; }
+
+/* Plugins: Puzzleteil mit „+“ links neben dem Auge, gewählte Plugins unter dem Regler */
+.fx-btn {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 5px;
+  color: var(--text-2); opacity: 0.45; align-self: center;
+}
+.fx-btn svg { width: 15px; height: 15px; }
+.app:hover .fx-btn { opacity: 0.85; }
+.fx-btn:hover, .fx-btn.active { opacity: 1; background: var(--hover); color: var(--text); }
+.fx-btn:focus-visible { opacity: 1; outline: 1.5px solid var(--lav); }
+.app .app-fx-pick { margin-top: 8px; }
+.drawer-item.compact { padding: 4px 8px; }
+.drawer-item.compact .item-icon { width: 24px; height: 24px; }
+.drawer-item.compact .item-icon svg { width: 14px; height: 14px; }
+.drawer-item.used { cursor: default; }
+.drawer-item.used:hover { background: none; }
+.fx-note { font-size: 11px; color: var(--text-2); padding: 2px 8px 4px; line-height: 1.4; }
+.fx-list { margin-top: 6px; }
+.fx-head {
+  display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--text-2);
+  padding: 3px 6px 3px 4px; border-radius: 7px;
+}
+.fx-head:hover { background: var(--hover); color: var(--text); }
+.fx-head .fold-arrow { width: 11px; height: 11px; margin-left: 0; }
+.fx-head[aria-expanded="true"] .fold-arrow { transform: rotate(90deg); }
+.fx-item { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
+.fx-item:hover { background: var(--hover); }
+.fx-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 4px 4px 4px 6px; text-align: left; border-radius: 9px; }
+.fx-ic { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--lav); color: var(--on-lav); flex: none; }
+.fx-ic svg { width: 13px; height: 13px; }
+.fx-name { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-name small { color: var(--text-2); font-size: 11px; margin-left: 4px; }
+.fx-item.off .fx-ic, .fx-item.missing .fx-ic, .fx-item.failed .fx-ic { background: var(--round); color: var(--text-2); }
+.fx-item.off .fx-name, .fx-item.missing .fx-name { opacity: 0.5; }
+.fx-item.failed .fx-ic { color: var(--danger); }
+.fx-item.loading .fx-ic { opacity: 0.6; }
+.fx-mini { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
+.fx-mini svg { width: 13px; height: 13px; }
+.fx-mini:hover { background: var(--hover); color: var(--text); }
+.fx-mini.on { color: var(--lav); }
+.fx-mini:focus-visible, .fx-open:focus-visible, .fx-head:focus-visible { outline: 1.5px solid var(--lav); }
+/* Einstellungen: Plugins nach Hersteller */
+.fx-group { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 6px 8px 2px; }
+#pluginList .drawer-item { padding: 4px 8px; }
+#pluginList .item-name { font-size: 13px; }
 .app.muted .app-icon { opacity: 0.45; filter: grayscale(0.6); }
 .app.muted input[type="range"] { opacity: 0.45; }
 

@@ -1,10 +1,9 @@
 ## What's new
 
-- **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **System output** („Systemausgabe“) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
-- **Remember or not:** the switch **Remember output per app** („Ausgabe pro App merken“) in the **⋯** settings under **App settings** decides whether VolMix keeps each app's device (default) or only while the app is running.
-- Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
-- **English and German:** VolMix now follows the language of your Mac. Under **⋯** → **App settings** → **Language** you can choose **System language**, **Deutsch** or **English**.
-- **Tidier settings:** the settings are grouped into **App settings**, **Updates**, **Appearance** and **Hidden apps**, each expanded and collapsed with a click on its title. At first only **Updates** is open, and VolMix remembers how you leave them.
+- **Plugins per app:** give an app its own effects, for example an equalizer, reverb or delay. VolMix uses Audio Unit plugins, the plugin format built into macOS. macOS already brings some (such as AUNBandEQ, AUMatrixReverb and AUDelay), and plugins from other makers work too.
+- **Enable first:** in the **⋯** settings, expand **Plugins**. It lists every effect plugin on your Mac by maker; switch on the ones you want to use. **Search again** („Neu suchen“) finds newly installed plugins.
+- **Add to an app:** click the puzzle piece with the "+" to the left of the eye in an app's bubble and pick a plugin. The app's plugins appear under its slider (**Plugins · N**, collapsible). Click a plugin to open its window, use the power button to turn it off and on, and **×** to remove it.
+- **Remember or not:** **Remember plugins per app** („Plugins pro App merken“) under **Plugins** decides whether VolMix keeps each app's plugins and their settings (default) or only while the app is running.
 
 If your VolMix is still in German, the steps below give the German labels in brackets.
 
