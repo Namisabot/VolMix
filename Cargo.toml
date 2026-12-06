@@ -4,5 +4,5 @@ members = ["volmix-audio", "src-tauri"]
 
 [profile.release]
 opt-level = 3
-lto = true
+# Kein LTO: deutlich schnellere Builds, die App ist klein genug.
 strip = true
