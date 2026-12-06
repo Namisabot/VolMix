@@ -594,6 +594,18 @@ impl<B: Backend> Mixer<B> {
         self.fx_changed(key, id);
     }
 
+    /// Plugin einer App an Stelle `to` verschieben (⌘ + Ziehen). Die Reihenfolge der
+    /// Liste ist die, in der der Ton durch die Plugins läuft.
+    pub fn move_plugin(&mut self, key: &str, id: &str, to: usize) {
+        let Some(mut app) = self.store.fx().app(key).cloned() else { return };
+        let Some(from) = app.chain.iter().position(|s| s.id == id) else { return };
+        let slot = app.chain.remove(from);
+        app.chain.insert(to.min(app.chain.len()), slot);
+        if self.store.update_fx(|c| c.set_app(key, app)) {
+            self.fx_changed(key, id);
+        }
+    }
+
     /// Plugin-Liste in der App-Bubble auf- oder zuklappen.
     pub fn set_plugins_open(&mut self, key: &str, open: bool) {
         let Some(mut app) = self.store.fx().app(key).cloned() else { return };
@@ -706,7 +718,17 @@ impl<B: Backend> Mixer<B> {
                 }
             }
         }
-        // 3. Ein/Aus angleichen.
+        // 3. Reihenfolge angleichen (der Nutzer hat umsortiert). Eine Sperre für alles.
+        let pos = |id: &str| want.iter().position(|s| s.id == id).unwrap_or(usize::MAX);
+        let mut order: Vec<usize> = (0..rt.loaded.len()).collect();
+        order.sort_by_key(|&i| pos(&rt.loaded[i].id));
+        if order.iter().enumerate().any(|(n, &i)| n != i) && rt.chain.with(|c| c.reorder(&order)) {
+            let mut old: Vec<Option<LoadedFx>> = rt.loaded.drain(..).map(Some).collect();
+            rt.loaded.extend(order.iter().filter_map(|&i| old[i].take()));
+            let ids: Vec<&str> = rt.loaded.iter().map(|l| l.id.as_str()).collect();
+            info!("{}: plugin order {ids:?}", self.label(key));
+        }
+        // 4. Ein/Aus angleichen.
         for (i, l) in rt.loaded.iter_mut().enumerate() {
             let on = want.iter().any(|s| s.id == l.id && s.on);
             if l.on != on {
@@ -1195,6 +1217,53 @@ mod tests {
         assert_eq!(m.backend().live_plugins(), 0);
         let saved = m.store().fx().app("b.app").unwrap().chain[0].state.clone();
         assert_eq!(saved.as_deref(), Some("au:aufx:eqlz:fake#9"));
+    }
+
+    #[test]
+    fn move_plugins() {
+        use crate::fake::PLUGINS;
+        let (eq, verb, delay) = (PLUGINS[0].0, PLUGINS[1].0, PLUGINS[2].0);
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        let mut m = mixer(b);
+        for id in [eq, verb, delay] {
+            assert!(m.add_plugin("a.app", id));
+        }
+        m.set_plugin_on("a.app", verb, false);
+        let loads = m.backend().loads.len();
+        let shown = |m: &Mixer<FakeBackend>| m.apps()[0].fx.iter().map(|f| (f.id.clone(), f.on)).collect::<Vec<_>>();
+
+        // Nach hinten, nach vorn, über das Ende hinaus: Liste, Kette und Ein/Aus wandern mit
+        m.move_plugin("a.app", eq, 2);
+        assert_eq!(m.loaded_plugins("a.app"), [verb, delay, eq]);
+        assert_eq!(shown(&m), [(verb.into(), false), (delay.into(), true), (eq.into(), true)]);
+        m.move_plugin("a.app", delay, 0);
+        assert_eq!(m.loaded_plugins("a.app"), [delay, verb, eq]);
+        m.move_plugin("a.app", delay, 99);
+        assert_eq!(m.loaded_plugins("a.app"), [verb, eq, delay]);
+        let ids: Vec<&str> = m.store().fx().app("a.app").unwrap().chain.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, [verb, eq, delay], "gespeichert");
+        assert_eq!(m.backend().loads.len(), loads, "nichts neu geladen");
+        let t = m.tap("a.app").expect("Umleitung bleibt");
+        assert_eq!(t.render(&[0.5, -0.5]), [0.5, -0.5], "EQ und Delay an, Hall aus");
+
+        // Gleiche Stelle, unbekannt, fremde App: nichts passiert
+        m.move_plugin("a.app", verb, 0);
+        m.move_plugin("a.app", "au:aufx:none:none", 1);
+        m.move_plugin("b.app", eq, 0);
+        assert_eq!(m.loaded_plugins("a.app"), [verb, eq, delay]);
+
+        // App läuft nicht: nur die Liste; beim nächsten Start in neuer Reihenfolge geladen
+        m.backend_mut().remove_app(10);
+        m.refresh();
+        m.move_plugin("a.app", delay, 0);
+        m.backend_mut().add_app(10, Some("a.app"), true, "A");
+        m.backend_mut().add_proc(10, 10, "a.app", true);
+        m.refresh();
+        assert_eq!(m.loaded_plugins("a.app"), [delay, verb], "höchstens zwei je Durchgang");
+        m.refresh();
+        assert_eq!(m.loaded_plugins("a.app"), [delay, verb, eq]);
     }
 
     #[test]

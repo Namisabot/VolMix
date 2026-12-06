@@ -329,6 +329,19 @@ impl Chain {
         (at < self.links.len()).then(|| self.links.remove(at).effect)
     }
 
+    /// Neu ordnen: Das i-te Glied danach ist das bisherige an Stelle `order[i]`. Ohne
+    /// gültige Reihenfolge (keine Umstellung aller Glieder) bleibt alles, wie es ist.
+    pub fn reorder(&mut self, order: &[usize]) -> bool {
+        let n = self.links.len();
+        let mut seen = vec![false; n];
+        if order.len() != n || order.iter().any(|&i| i >= n || std::mem::replace(&mut seen[i], true)) {
+            return false;
+        }
+        let mut old: Vec<Option<Link>> = self.links.drain(..).map(Some).collect();
+        self.links.extend(order.iter().filter_map(|&i| old[i].take()));
+        true
+    }
+
     pub fn set_on(&mut self, at: usize, on: bool) {
         if let Some(l) = self.links.get_mut(at) {
             l.on = on;
@@ -647,6 +660,45 @@ mod tests {
         // Zähler für den Fehlerbericht
         assert_eq!(shared.stats(), ChainStats { calls: 9, with_plugins: 4, busy: 1 });
         assert_eq!(format!("{shared:?}"), "SharedChain");
+    }
+
+    #[test]
+    fn reorder_chain() {
+        let shared = SharedChain::default();
+        shared.set_sample_rate(48_000.0);
+        // Reihenfolge sichtbar machen: „mal 2“ und „plus 0,25“ vertauscht ergeben anderes.
+        struct Plus(f32);
+        impl Effect for Plus {
+            fn prepare(&mut self, _: f64, _: usize) -> Result<(), String> {
+                Ok(())
+            }
+            fn process(&mut self, l: &mut [f32], r: &mut [f32]) -> bool {
+                l.iter_mut().chain(r.iter_mut()).for_each(|x| *x += self.0);
+                true
+            }
+        }
+        shared.with(|c| {
+            c.insert(0, Box::new(Times(2.0, 0)), true);
+            c.insert(1, Box::new(Plus(0.25)), true);
+            c.insert(2, Box::new(Times(1.0, 0)), false);
+        });
+        let route = Route { out_l: 0, out_r: 1 };
+        let render = |shared: &SharedChain| {
+            let mut out = [0.0f32; 2];
+            shared.render_all([(&[0.5f32, 0.5][..], 2usize)], [(&mut out[..], 2usize)], 0, route, 1.0, 1.0);
+            out[0]
+        };
+        assert_eq!(render(&shared), 1.25, "0,5 · 2 + 0,25");
+        assert!(shared.with(|c| c.reorder(&[1, 0, 2])));
+        assert_eq!(render(&shared), 1.5, "(0,5 + 0,25) · 2");
+        shared.with(|c| {
+            assert!(c.ready(0) && c.ready(1) && c.ready(2), "bleiben eingestellt");
+            assert!(!c.reorder(&[0, 0, 1]), "doppelt");
+            assert!(!c.reorder(&[0, 1]), "zu kurz");
+            assert!(!c.reorder(&[0, 1, 3]), "zu groß");
+            assert_eq!(c.len(), 3);
+        });
+        assert_eq!(render(&shared), 1.5, "ungültig: nichts geändert");
     }
 
     #[test]

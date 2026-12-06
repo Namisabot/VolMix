@@ -392,6 +392,8 @@ pub enum Op {
     FxOn(u8, u8),
     /// Fenster öffnen
     OpenFx(u8, u8),
+    /// Plugin verschieben: untere drei Bits Plugin-Nummer, Rest Zielstelle
+    MoveFx(u8, u8),
     /// Rund um Plugins: merken an/aus, deinstallieren, alle wieder da + neu suchen,
     /// kaputt machen, Einstellungen verstellen, aktivieren
     FxSystem(u8),
@@ -401,7 +403,7 @@ impl Op {
     /// Aus drei beliebigen Bytes (für Zufallstests).
     pub fn decode(tag: u8, a: u8, b: u8) -> Op {
         let on = b & 1 == 1;
-        match tag % 20 {
+        match tag % 21 {
             0 => Op::Launch(a),
             1 => Op::Quit(a),
             2 => Op::StartAudio(a),
@@ -421,6 +423,7 @@ impl Op {
             16 => Op::RemoveFx(a, b),
             17 => Op::FxOn(a, b),
             18 => Op::OpenFx(a, b),
+            19 => Op::MoveFx(a, b),
             _ => Op::FxSystem(b),
         }
     }
@@ -659,6 +662,23 @@ impl World {
                 let key = Self::key(self.slot(s));
                 self.mixer.set_plugin_on(&key, &Self::plugin_id(b >> 1), b & 1 == 1);
                 self.mixer.set_plugins_open(&key, b & 2 == 2);
+            }
+            Op::MoveFx(s, b) => {
+                let key = Self::key(self.slot(s));
+                let (id, to) = (Self::plugin_id(b & 7), usize::from(b >> 3));
+                let ids = |m: &Mixer<FakeBackend>| m.store().fx().app(&key).map(|a| a.chain.iter().map(|s| s.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+                let before = ids(&self.mixer);
+                self.mixer.move_plugin(&key, &id, to);
+                let after = ids(&self.mixer);
+                let (mut a, mut b) = (before.clone(), after.clone());
+                a.sort();
+                b.sort();
+                if a != b {
+                    return Err(format!("{key}: Verschieben hat die Liste geändert: {before:?} → {after:?}"));
+                }
+                if before.contains(&id) && after.iter().position(|x| *x == id) != Some(to.min(after.len() - 1)) {
+                    return Err(format!("{key}: {id} nicht an Stelle {to}: {after:?}"));
+                }
             }
             Op::OpenFx(s, p) => {
                 let key = Self::key(self.slot(s));

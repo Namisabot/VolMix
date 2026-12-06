@@ -207,6 +207,13 @@ async fn set_plugin_on(state: State<'_, AppState>, key: String, id: String, on: 
     Ok(())
 }
 
+/// Plugin an Stelle `to` schieben (⌘ + Ziehen); der Ton läuft von oben nach unten.
+#[tauri::command]
+async fn move_plugin(state: State<'_, AppState>, key: String, id: String, to: usize) -> Result<(), String> {
+    lock(&state.mixer).move_plugin(&key, &id, to);
+    Ok(())
+}
+
 /// Plugin-Liste in der App-Bubble auf- oder zuklappen (wird gemerkt).
 #[tauri::command]
 async fn set_plugins_open(state: State<'_, AppState>, key: String, open: bool) -> Result<(), String> {
@@ -538,6 +545,7 @@ fn main() {
             add_plugin,
             remove_plugin,
             set_plugin_on,
+            move_plugin,
             set_plugins_open,
             open_plugin,
             set_output_volume,

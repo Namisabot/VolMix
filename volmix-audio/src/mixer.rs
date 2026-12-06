@@ -115,6 +115,11 @@ impl Mixer {
         objc2::rc::autoreleasepool(|_| self.inner.set_plugin_on(key, id, on));
     }
 
+    /// Plugin an eine andere Stelle der Kette schieben.
+    pub fn move_plugin(&mut self, key: &str, id: &str, to: usize) {
+        objc2::rc::autoreleasepool(|_| self.inner.move_plugin(key, id, to));
+    }
+
     pub fn set_plugins_open(&mut self, key: &str, open: bool) {
         self.inner.set_plugins_open(key, open);
     }

@@ -725,6 +725,7 @@ function makeRow(app) {
     fxList: el.querySelector(".fx-list"),
     fxKey: "",
   };
+  setupFxMove(r);
   // Puzzleteil: Auswahl der aktivierten Plugins unter dem Regler auf- und zuklappen
   r.fxBtn.addEventListener("click", () => {
     const open = r.fxPick.hidden;
@@ -988,6 +989,7 @@ function currentFx(r, id) {
   return (r.app.fx || []).find((x) => x.id === id);
 }
 function paintFx(r) {
+  if (r.fxDrag) return; // nicht unter den Fingern umbauen
   const a = r.app;
   const fx = a.fx || [];
   const key = JSON.stringify([uiLang, a.fx_open, fx.map((f) => [f.id, f.name, f.maker, f.on, f.status])]);
@@ -1013,12 +1015,13 @@ function paintFx(r) {
   const items = !a.fx_open ? [] : fx.map((f) => {
     const el = document.createElement("div");
     el.className = "fx-item" + (f.on ? "" : " off") + (f.status !== "ok" ? " " + f.status : "");
+    el.dataset.id = f.id;
     el.innerHTML = `<button class="fx-open"><span class="fx-ic">${ICONS.wave}</span><span class="fx-name"><span></span><small></small></span></button><button class="fx-mini power${f.on ? " on" : ""}">${ICONS.power}</button><button class="fx-mini remove">${ICONS.close}</button>`;
     const open = el.querySelector(".fx-open");
     open.querySelector(".fx-name span").textContent = f.name;
     open.querySelector("small").textContent = f.maker;
     const status = { missing: t("plugins.missing"), failed: t("plugins.failed"), loading: t("plugins.loading") }[f.status];
-    open.title = status || t("plugins.open", { name: f.name });
+    open.title = (status || t("plugins.open", { name: f.name })) + (fx.length > 1 ? "\n" + t("plugins.reorderHint") : "");
     open.disabled = f.status === "missing";
     open.addEventListener("click", async () => {
       try {
@@ -1053,6 +1056,108 @@ function paintFx(r) {
   r.fxList.replaceChildren(head, ...items);
   scheduleGlass();
 }
+
+// Reihenfolge ändern: mit gedrückter ⌘-Taste ein Plugin ziehen (oder ⌘↑ / ⌘↓). Die Liste
+// ordnet sich schon beim Ziehen um; erst beim Loslassen geht die neue Stelle an VolMix.
+// Der Ton läuft von oben nach unten durch die Plugins.
+function setupFxMove(r) {
+  r.fxList.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest(".fx-item");
+    if (!el || !e.metaKey || e.button !== 0 || r.fxList.querySelectorAll(".fx-item").length < 2) return;
+    e.preventDefault();
+    r.fxDrag = { id: el.dataset.id, el, y: e.clientY, moved: false };
+    el.classList.add("dragging");
+    hold(r.app.key);
+    const move = (ev) => {
+      const d = r.fxDrag;
+      if (!d) return;
+      hold(r.app.key);
+      if (!d.moved && Math.abs(ev.clientY - d.y) < 3) return;
+      d.moved = true;
+      const others = [...r.fxList.querySelectorAll(".fx-item")].filter((x) => x !== d.el);
+      const before = others.find((o) => {
+        const b = o.getBoundingClientRect();
+        return ev.clientY < b.top + b.height / 2;
+      });
+      if (before ? d.el.nextElementSibling === before : r.fxList.lastElementChild === d.el) return;
+      slideFx(r, () => (before ? r.fxList.insertBefore(d.el, before) : r.fxList.append(d.el)));
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("blur", end);
+      const d = r.fxDrag;
+      if (!d) return;
+      r.fxDrag = null;
+      d.el.classList.remove("dragging");
+      if (!d.moved) return; // nur geklickt: wie ohne ⌘
+      // Der Klick direkt nach dem Loslassen soll kein Fenster öffnen und nichts schalten.
+      r.fxNoClick = true;
+      setTimeout(() => (r.fxNoClick = false), 0);
+      const ids = [...r.fxList.querySelectorAll(".fx-item")].map((x) => x.dataset.id);
+      finishFxMove(r, d.id, ids);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("blur", end);
+  });
+  r.fxList.addEventListener("click", (e) => {
+    if (r.fxNoClick) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+  r.fxList.addEventListener("keydown", (e) => {
+    const el = e.target.closest(".fx-item");
+    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!el || !e.metaKey || !step) return;
+    e.preventDefault();
+    const ids = [...r.fxList.querySelectorAll(".fx-item")].map((x) => x.dataset.id);
+    const from = ids.indexOf(el.dataset.id);
+    const to = from + step;
+    if (to < 0 || to >= ids.length) return;
+    ids.splice(to, 0, ...ids.splice(from, 1));
+    finishFxMove(r, el.dataset.id, ids);
+    r.fxList.querySelector(`.fx-item[data-id="${CSS.escape(el.dataset.id)}"] .fx-open`)?.focus();
+  });
+}
+// Andere Plugins gleiten an ihre neue Stelle, statt zu springen.
+function slideFx(r, change) {
+  const items = [...r.fxList.querySelectorAll(".fx-item")];
+  const top = new Map(items.map((x) => [x, x.getBoundingClientRect().top]));
+  change();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const x of items) {
+    const dy = top.get(x) - x.getBoundingClientRect().top;
+    if (!dy) continue;
+    x.style.transition = "none";
+    x.style.transform = `translateY(${dy}px)`;
+    requestAnimationFrame(() => {
+      x.style.transition = "transform 140ms ease";
+      x.style.transform = "";
+    });
+  }
+}
+function finishFxMove(r, id, ids) {
+  const a = r.app;
+  const fx = ids.map((x) => (a.fx || []).find((f) => f.id === x)).filter(Boolean);
+  const to = fx.findIndex((f) => f.id === id);
+  const from = (a.fx || []).findIndex((f) => f.id === id);
+  r.fxKey = ""; // neu zeichnen (auch zurück an den alten Platz, falls nichts geändert wurde)
+  if (to >= 0 && from >= 0 && to !== from) {
+    hold(a.key);
+    a.fx = fx;
+    send("fxmove:" + a.key, "move_plugin", { key: a.key, id, to });
+  }
+  paintFx(r);
+}
+// ⌘ gedrückt: Plugins zeigen, dass man sie greifen kann.
+for (const type of ["keydown", "keyup", "pointermove"]) {
+  document.addEventListener(type, (e) => document.body.classList.toggle("cmd", e.metaKey));
+}
+window.addEventListener("blur", () => document.body.classList.remove("cmd"));
 
 // ---------- Ausgeblendete Apps (im ⋯-Menü) ----------
 const hiddenSection = document.getElementById("hiddenSection");

@@ -79,6 +79,7 @@
   "plugins.turnOn": "Einschalten",
   "plugins.turnOff": "Ausschalten",
   "plugins.remove": "Entfernen",
+  "plugins.reorderHint": "⌘ + Ziehen: Reihenfolge ändern (der Ton läuft von oben nach unten)",
   "plugins.missing": "Nicht mehr auf diesem Mac",
   "plugins.failed": "Ließ sich nicht laden. Ein Klick versucht es erneut.",
   "plugins.loading": "Wird geladen …",

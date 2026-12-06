@@ -79,6 +79,7 @@
   "plugins.turnOn": "Turn on",
   "plugins.turnOff": "Turn off",
   "plugins.remove": "Remove",
+  "plugins.reorderHint": "⌘ + drag: change the order (sound runs from top to bottom)",
   "plugins.missing": "No longer on this Mac",
   "plugins.failed": "Couldn’t be loaded. Click to try again.",
   "plugins.loading": "Loading …",

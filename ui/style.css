@@ -250,6 +250,10 @@ input[type="range"]:disabled { opacity: 0.4; }
 .fx-head[aria-expanded="true"] .fold-arrow { transform: rotate(90deg); }
 .fx-item { display: flex; align-items: center; gap: 4px; border-radius: 9px; }
 .fx-item:hover { background: var(--hover); }
+/* ⌘ gedrückt: Plugins lassen sich ziehen */
+body.cmd .fx-item, body.cmd .fx-item button { cursor: grab; }
+.fx-item.dragging, .fx-item.dragging button { cursor: grabbing; }
+.fx-item.dragging { background: var(--hover); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); position: relative; z-index: 1; }
 .fx-open { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 4px 4px 4px 6px; text-align: left; border-radius: 9px; }
 .fx-ic { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--lav); color: var(--on-lav); flex: none; }
 .fx-ic svg { width: 13px; height: 13px; }
