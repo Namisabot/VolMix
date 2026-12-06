@@ -60,7 +60,21 @@ nutzt die Anmeldeobjekte von macOS (Systemeinstellungen → Allgemein → Anmeld
 
 Jede Version erscheint unter
 [Releases](https://github.com/Namisabot/VolMix/releases/latest) als `.dmg`-Datei,
-zusammen mit einer kurzen Anleitung zum Installieren.
+zusammen mit einer ausführlichen Anleitung zum Installieren. Kurz gesagt:
+
+1. Die `.dmg`-Datei laden, öffnen und **VolMix** auf **Programme** ziehen
+   (eine ältere Version ersetzen).
+2. Programm **Terminal** öffnen, diese Zeile einfügen und Enter drücken:
+
+   ```
+   pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - /Applications/VolMix.app && open /Applications/VolMix.app
+   ```
+
+VolMix ist nicht bei Apple registriert. Darum blockiert macOS jede neue Version, bis
+sie einmal freigegeben ist. Die Zeile erledigt das: Sie beendet ein laufendes VolMix,
+entfernt die Download-Markierung, versieht die App mit einer Signatur nur für diesen
+Mac und startet sie. Das ist nach jeder neuen Version einmal nötig. Ein Weg ohne
+Terminal steht in der Anleitung beim Release.
 
 Wer den neuesten Stand ausprobieren will: Nach jeder Änderung erscheint automatisch eine
 [Testversion](https://github.com/Namisabot/VolMix/releases/tag/snapshot) (als
