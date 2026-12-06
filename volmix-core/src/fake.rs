@@ -10,6 +10,7 @@ use crate::dsp::{self, Route, RAMP_STEP};
 use crate::grouping::{self, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
 use crate::mixer::{Backend, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
 use crate::setting::{self, Setting, Store};
+use crate::view::{self, ViewPrefs};
 use crate::{abl, device, instance};
 
 pub const OWN_PID: i32 = 1;
@@ -652,6 +653,35 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     }
     if setting::parse_hidden(&store.hidden_json()) != hidden {
         return Err("ausgeblendete Apps nach Speichern verändert".into());
+    }
+
+    // 3. Darstellung (view.json): immer in den Grenzen, und Speichern ändert nichts.
+    check_view(ViewPrefs::parse(data))?;
+    let accent = (r.bool()).then(|| view::Rgb(r.u8(), r.u8(), r.u8()));
+    let wild = ViewPrefs { scale: r.f32() as f64 * 4.0 - 1.0, gap: r.f32() as f64 * 60.0 - 10.0, expanded: r.bool(), accent };
+    check_view(wild.sanitized())?;
+    let text: String = (0..r.below(9)).map(|_| char::from(b"#0123456789abcdefABCDEFxyz "[r.below(27)])).collect();
+    let raw = serde_json::json!({ "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text });
+    let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
+    check_view(parsed)?;
+    if let Some(c) = parsed.accent
+        && view::Rgb::parse(&c.hex()) != Some(c)
+    {
+        return Err(format!("Farbe {text:?} nach Speichern verändert"));
+    }
+    Ok(())
+}
+
+fn check_view(p: ViewPrefs) -> Result<(), String> {
+    if !(view::MIN_SCALE..=view::MAX_SCALE).contains(&p.scale) || !(view::MIN_GAP..=view::MAX_GAP).contains(&p.gap) {
+        return Err(format!("Darstellung außerhalb der Grenzen: {p:?}"));
+    }
+    if ViewPrefs::parse(&p.to_json()) != p {
+        return Err(format!("Darstellung nach Speichern verändert: {p:?}"));
+    }
+    let (w, h) = p.window_size(p.gap * 40.0);
+    if !(w > 0.0 && h > 0.0 && w <= view::WIDTH * view::MAX_SCALE && h <= view::MAX_HEIGHT * view::MAX_SCALE) {
+        return Err(format!("Fenstergröße {w}×{h} für {p:?}"));
     }
     Ok(())
 }

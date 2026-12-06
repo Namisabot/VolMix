@@ -13,7 +13,8 @@ schwebende Glas-Bubbles im Stil von macOS Tahoe:
 - **System:** Systemtöne, Hinweise, Finder, Aktivitätsanzeige und andere
   macOS-Dienste in einem Eintrag
 - **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
-  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben.
+  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben. Die Liste
+  klappt der kleine Pfeil unter „Ton“ auf und zu.
 
 Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
 App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
@@ -44,6 +45,19 @@ Apps, die du nicht regeln willst, lassen sich aus der Liste ausblenden:
 Eine ausgeblendete App behält ihre Lautstärke und ihre Stummschaltung. VolMix merkt
 sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblenden.
 
+## Darstellung anpassen
+
+- **Ein- und ausklappen:** Der kleine Pfeil unter der Ton-Bubble zeigt die App-Liste
+  (Pfeil nach unten) oder blendet sie aus (Pfeil nach oben). Anfangs ist sie
+  eingeklappt, sodass VolMix wie der Lautstärkeregler von macOS nur „Ton“ zeigt.
+  VolMix merkt sich, wie du es zuletzt eingestellt hast.
+- **Größe und Abstand:** In der Ton-Bubble auf **⋯** klicken. Unter „Darstellung“
+  stellt **Größe** die Bubbles kleiner oder größer (70 bis 120 %) und **Abstand** den
+  Platz zwischen ihnen.
+- **Farbe:** Ebenfalls unter „Darstellung“ öffnet **Farbe wählen…** einen Farbkreis.
+  Die Regler zeigen die Farbe sofort, **OK** übernimmt sie. **Standard** holt das
+  Lavendel zurück.
+
 ## So funktioniert es (kurz)
 
 Steht eine App auf 100 % und ist nicht stumm, fasst VolMix sie gar nicht an.
@@ -53,8 +67,9 @@ Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder e
 
 Gespeicherte Lautstärken liegen in
 `~/Library/Application Support/VolMix/volumes.json`, ausgeblendete Apps in
-`hidden.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart
-nutzt die Anmeldeobjekte von macOS (Systemeinstellungen → Allgemein → Anmeldeobjekte).
+`hidden.json`, die Darstellung in `view.json` und weitere Einstellungen in
+`settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
+(Systemeinstellungen → Allgemein → Anmeldeobjekte).
 
 ## Installieren
 

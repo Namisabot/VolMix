@@ -16,7 +16,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use serde::Deserialize;
 use tauri::WebviewWindow;
 
-/// Eine Kachel in CSS-Pixeln (= Punkte), gemessen von oben links im Fenster.
+/// Eine Kachel, gemessen von oben links im Fenster (in Punkten, nach `scaled`).
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct GlassRect {
     pub x: f64,
@@ -25,6 +25,13 @@ pub struct GlassRect {
     pub h: f64,
     /// Eckenradius
     pub r: f64,
+}
+
+impl GlassRect {
+    /// In Punkte umrechnen, wenn die Oberfläche vergrößert oder verkleinert ist.
+    pub fn scaled(self, s: f64) -> Self {
+        Self { x: self.x * s, y: self.y * s, w: self.w * s, h: self.h * s, r: self.r * s }
+    }
 }
 
 thread_local! {

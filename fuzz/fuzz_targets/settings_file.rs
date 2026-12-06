@@ -1,4 +1,4 @@
-//! Gespeicherte Dateien (Lautstärken, ausgeblendete Apps) mit beliebigem Inhalt.
+//! Gespeicherte Dateien (Lautstärken, ausgeblendete Apps, Darstellung) mit beliebigem Inhalt.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;

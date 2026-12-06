@@ -1,8 +1,8 @@
 ## Neu in dieser Version
 
-- **Apps ausblenden:** An jeder App sitzt ein kleines Auge. Ein Klick blendet die App aus. In der Ton-Bubble unter **⋯** → **Ausgeblendete Apps** holst du sie per Klick zurück. Die Lautstärke einer ausgeblendeten App gilt weiter.
-- **Finder und Aktivitätsanzeige** stehen jetzt im Eintrag **System**.
-- **Gründlich getestet:** Die gesamte Logik wird bei jeder Änderung automatisch geprüft, dazu wöchentlich ein Dauertest und Zufallstests. Jede Version wird vor dem Veröffentlichen probeweise auf einem Mac gestartet.
+- **Einklappen:** Ein kleiner Pfeil unter der Ton-Bubble klappt die App-Liste auf und zu. Anfangs ist nur „Ton“ zu sehen, wie beim Lautstärkeregler von macOS. VolMix merkt sich, wie du es zuletzt hattest.
+- **Kompakter:** Im ⋯-Menü unter **Darstellung** stellst du die Größe der Bubbles (70 bis 120 %) und den Abstand zwischen ihnen ein.
+- **Eigene Farbe:** Unter **Darstellung** → **Farbe wählen…** suchst du im Farbkreis eine Farbe für die Regler aus und übernimmst sie mit **OK**. **Standard** holt das Lavendel zurück.
 
 ## So installierst du diese Version
 

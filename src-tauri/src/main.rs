@@ -2,6 +2,7 @@
 
 mod glass;
 mod login;
+mod view;
 
 use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -11,18 +12,16 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{ActivationPolicy, AppHandle, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
+use tauri::{ActivationPolicy, AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState};
-
-/// Breite des Fensters (logische Punkte). Die Höhe passt sich dem Inhalt an.
-const WIDTH: f64 = 360.0;
-const MAX_HEIGHT: f64 = 680.0;
 
 struct AppState {
     mixer: Arc<Mutex<Mixer>>,
     /// Wann das Fenster zuletzt durch Fokusverlust versteckt wurde. Verhindert,
     /// dass ein Klick aufs Menüleisten-Symbol es sofort wieder öffnet.
     last_hidden: Mutex<Instant>,
+    /// Größe, Abstand, App-Liste ein- oder ausgeklappt
+    view: Mutex<view::ViewPrefs>,
 }
 
 #[derive(Serialize)]
@@ -115,23 +114,66 @@ async fn set_output_device(state: State<'_, AppState>, id: u32) -> Result<(), St
     Ok(())
 }
 
-/// Passt die Fensterhöhe an den Inhalt an; die Oberkante bleibt, wo sie ist.
+/// Passt die Fenstergröße an den Inhalt an (Höhe in CSS-Pixeln); die Oberkante bleibt,
+/// wo sie ist.
 #[tauri::command]
-async fn fit_window(window: WebviewWindow, height: f64) -> Result<(), String> {
-    let h = height.clamp(120.0, MAX_HEIGHT).round();
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    window.set_size(LogicalSize::new(WIDTH, h)).map_err(|e| e.to_string())?;
-    window.set_position(pos).map_err(|e| e.to_string())?;
-    Ok(())
+async fn fit_window(window: WebviewWindow, state: State<'_, AppState>, height: f64) -> Result<(), String> {
+    let prefs = *lock_view(&state);
+    view::fit(&window, &prefs, height)
+}
+
+fn lock_view(state: &AppState) -> MutexGuard<'_, view::ViewPrefs> {
+    state.view.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Gespeicherte Darstellung holen und die Größe anwenden.
+#[tauri::command]
+async fn load_view(window: WebviewWindow, state: State<'_, AppState>) -> Result<view::ViewPrefs, String> {
+    let prefs = *lock_view(&state);
+    view::apply_zoom(&window, &prefs)?;
+    Ok(prefs)
+}
+
+/// Darstellung ändern und speichern (`accent`: „#rrggbb“ oder nichts für Lavendel). `height` ist die aktuelle Höhe des Inhalts
+/// (CSS-Pixel), damit das Fenster bei neuer Größe gleich passt.
+#[tauri::command]
+async fn set_view(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    scale: f64,
+    gap: f64,
+    expanded: bool,
+    accent: Option<String>,
+    height: f64,
+) -> Result<view::ViewPrefs, String> {
+    let accent = accent.as_deref().and_then(view::Rgb::parse);
+    let prefs = view::ViewPrefs { scale, gap, expanded, accent }.sanitized();
+    let old = std::mem::replace(&mut *lock_view(&state), prefs);
+    if prefs.scale != old.scale {
+        // Erst das Fenster anpassen, dann zoomen: so springt der Inhalt nicht.
+        view::fit(&window, &prefs, height)?;
+        view::apply_zoom(&window, &prefs)?;
+    }
+    if prefs != old {
+        view::save(&prefs);
+    }
+    Ok(prefs)
 }
 
 /// Legt echte Glas-Flächen hinter die Kacheln. Antwortet `false`, wenn es auf diesem
 /// Mac kein Liquid Glass gibt (dann zeichnet die Oberfläche einen eigenen Hintergrund).
 #[tauri::command]
-async fn set_glass(window: WebviewWindow, rects: Vec<glass::GlassRect>) -> Result<bool, String> {
+async fn set_glass(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    rects: Vec<glass::GlassRect>,
+) -> Result<bool, String> {
     if !glass::available() {
         return Ok(false);
     }
+    // Die Oberfläche misst in CSS-Pixeln; bei anderer Größe sind das mehr oder weniger Punkte.
+    let s = lock_view(&state).scale;
+    let rects: Vec<_> = rects.into_iter().map(|r| r.scaled(s)).collect();
     let w = window.clone();
     window.run_on_main_thread(move || glass::apply(&w, &rects)).map_err(|e| e.to_string())?;
     Ok(true)
@@ -242,7 +284,11 @@ fn main() {
     });
 
     tauri::Builder::default()
-        .manage(AppState { mixer, last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)) })
+        .manage(AppState {
+            mixer,
+            last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
+            view: Mutex::new(view::load()),
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
             set_volume,
@@ -252,6 +298,8 @@ fn main() {
             set_output_muted,
             set_output_device,
             fit_window,
+            load_view,
+            set_view,
             set_glass,
             quit,
             build_label,

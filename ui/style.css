@@ -13,6 +13,10 @@
   /* sanftes Lavendel für Regler und Regler-Knopf */
   --lav: #a993f0;
   --lav-knob: #c9bbfb;
+  /* Schrift auf Lavendel-Flächen */
+  --on-lav: #1d1d1f;
+  /* Abstand zwischen den Bubbles (im ⋯-Menü einstellbar) */
+  --gap: 10px;
   --danger: #d70015;
   /* Ersatz-Hintergrund, falls es kein Liquid Glass gibt (macOS vor 26) */
   --fallback: rgba(246, 246, 248, 0.92);
@@ -49,7 +53,7 @@ svg { width: 100%; height: 100%; fill: currentColor; }
 #root {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--gap);
   padding: 10px;
   max-height: 680px;
   overflow-y: auto;
@@ -82,7 +86,7 @@ body.no-native-glass .glass {
 }
 .round svg { width: 17px; height: 17px; }
 .round:hover { filter: brightness(1.2); }
-.round.active { background: var(--lav); color: #1d1d1f; }
+.round.active { background: var(--lav); color: var(--on-lav); }
 
 /* Regler */
 .slider-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
@@ -133,7 +137,7 @@ input[type="range"]:disabled { opacity: 0.4; }
 .drawer-item:hover { background: var(--hover); }
 .drawer-item .item-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--round); flex: none; }
 .drawer-item .item-icon svg { width: 15px; height: 15px; }
-.drawer-item.current .item-icon { background: var(--lav); color: #1d1d1f; }
+.drawer-item.current .item-icon { background: var(--lav); color: var(--on-lav); }
 .drawer-item .item-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-item .item-hint { display: block; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .drawer-foot { font-size: 11px; color: var(--text-2); padding: 6px 8px 0; }
@@ -157,7 +161,7 @@ input[type="range"]:disabled { opacity: 0.4; }
 .drawer-item.on .switch::after { transform: translateX(14px); }
 
 /* App-Bubbles */
-.app-list { display: flex; flex-direction: column; gap: 10px; }
+.app-list { display: flex; flex-direction: column; gap: var(--gap); }
 .app { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px 12px; }
 .app-icon { width: 34px; height: 34px; flex: none; border-radius: 8px; }
 .app-icon.placeholder { background: var(--round); }
@@ -180,3 +184,42 @@ input[type="range"]:disabled { opacity: 0.4; }
 
 .empty { color: var(--text-2); text-align: center; padding: 22px 16px; line-height: 1.5; }
 .error { color: var(--danger); font-size: 12px; }
+
+/* Pfeil unter „Ton“: klappt die App-Liste ein und aus */
+.toggle {
+  align-self: center; width: 46px; height: 20px; padding: 0; border-radius: 10px;
+  display: grid; place-items: center; color: var(--text-2); flex: none;
+}
+.toggle svg { width: 16px; height: 16px; transition: transform 0.2s ease; }
+.toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.toggle:hover { color: var(--text); }
+.toggle:focus-visible { outline: 1.5px solid var(--lav); }
+body.collapsed #apps, body.collapsed #empty { display: none !important; }
+
+/* Darstellung im ⋯-Menü: kleine Regler im selben Stil wie die Lautstärke */
+.mini-row { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; }
+.mini-name { width: 56px; flex: none; font-size: 12px; }
+.mini-row input[type="range"] { height: 18px; }
+.color-pick {
+  margin-left: auto; display: flex; align-items: center; gap: 7px; padding: 3px 4px 3px 3px; border-radius: 9px;
+  font-size: 12px;
+}
+.color-pick:hover, .color-pick[aria-expanded="true"] { background: var(--hover); }
+.swatch {
+  width: 18px; height: 18px; border-radius: 50%; flex: none; background: var(--lav);
+  box-shadow: inset 0 0 0 0.5px var(--rim), 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+.updown { width: 18px; height: 18px; border-radius: 5px; background: var(--round); display: grid; place-items: center; }
+.updown svg { width: 12px; height: 12px; }
+.mini-btn { font-size: 11px; padding: 3px 12px; border-radius: 8px; background: var(--round); flex: none; }
+.mini-btn:hover { filter: brightness(1.2); }
+.mini-btn.ok { background: var(--lav); color: var(--on-lav); font-weight: 600; }
+.color-panel { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px 0 4px; }
+.color-actions { display: flex; gap: 8px; }
+.wheel-wrap { position: relative; width: 120px; height: 120px; }
+#wheel { width: 120px; height: 120px; border-radius: 50%; touch-action: none; cursor: crosshair; display: block; }
+.wheel-dot {
+  position: absolute; width: 12px; height: 12px; border-radius: 50%; pointer-events: none;
+  border: 2px solid #ffffff; transform: translate(-50%, -50%); background: var(--lav);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+}

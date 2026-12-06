@@ -5,7 +5,7 @@
   <title>VolMix</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="collapsed">
   <!-- Das Fenster selbst ist unsichtbar. Sichtbar sind nur die Glas-Bubbles (Klasse "glass"). -->
   <main id="root">
     <!-- Systembereich: Ausgabegerät und Gesamtlautstärke -->
@@ -31,6 +31,37 @@
           <div class="drawer-label">Ausgeblendete Apps</div>
           <div id="hiddenList"></div>
         </div>
+        <div id="viewSection" class="drawer-section">
+          <div class="drawer-label">Darstellung</div>
+          <div class="mini-row">
+            <span class="mini-name">Größe</span>
+            <input id="scaleSlider" type="range" min="70" max="120" step="5" aria-label="Größe der Bubbles" />
+            <span id="scaleVal" class="pct">100 %</span>
+          </div>
+          <div class="mini-row">
+            <span class="mini-name">Abstand</span>
+            <input id="gapSlider" type="range" min="0" max="24" step="1" aria-label="Abstand zwischen den Bubbles" />
+            <span id="gapVal" class="pct">10 px</span>
+          </div>
+          <div class="mini-row">
+            <span class="mini-name">Farbe</span>
+            <button id="colorBtn" class="color-pick" title="Farbe der Regler wählen" aria-expanded="false">
+              <span class="swatch"></span>
+              <span>Farbe wählen…</span>
+              <span class="updown"><svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            </button>
+          </div>
+          <div id="colorPanel" class="color-panel" hidden>
+            <div class="wheel-wrap">
+              <canvas id="wheel" width="240" height="240" aria-label="Farbkreis"></canvas>
+              <div id="wheelDot" class="wheel-dot"></div>
+            </div>
+            <div class="color-actions">
+              <button id="colorReset" class="mini-btn" title="Zurück zu Lavendel">Standard</button>
+              <button id="colorOk" class="mini-btn ok">OK</button>
+            </div>
+          </div>
+        </div>
         <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
           <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           <span class="item-name">Beim Anmelden starten<span id="loginHint" class="item-hint" hidden></span></span>
@@ -43,6 +74,11 @@
         <div id="version" class="drawer-foot"></div>
       </div>
     </section>
+
+    <!-- Pfeil zum Ein- und Ausklappen der App-Liste -->
+    <button id="appsToggle" class="tile glass toggle" aria-expanded="false" title="Apps zeigen" aria-label="Apps zeigen">
+      <svg viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
 
     <section id="apps" class="app-list"></section>
     <div id="empty" class="tile glass empty" hidden>Keine geöffneten Apps gefunden.</div>

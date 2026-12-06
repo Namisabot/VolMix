@@ -1,6 +1,8 @@
 // VolMix Oberfläche: holt jede Sekunde den Zustand aus Rust und schickt Änderungen zurück.
 const { invoke } = window.__TAURI__.core;
 
+const root = document.getElementById("root");
+
 // Zustand für die Glas-Flächen (siehe scheduleGlass weiter unten)
 let glassPending = false;
 let lastGlass = "";
@@ -99,6 +101,7 @@ const moreList = document.getElementById("moreList");
 function closeDrawers() {
   out.list.hidden = true;
   moreList.hidden = true;
+  showWheel(false);
   out.btn.classList.remove("active");
   moreBtn.classList.remove("active");
   scheduleGlass();
@@ -164,6 +167,196 @@ if (window.__TAURI__.app) {
     .then(([v, label]) => (document.getElementById("version").textContent = "VolMix " + v + (label ? " · " + label : "")))
     .catch(() => {});
 }
+
+// ---------- Darstellung: Größe, Abstand, Farbe, App-Liste ein- und ausklappen ----------
+// Rust speichert alles in view.json und wendet die Größe an (wie Zoomen im Browser).
+const LAVENDER = "#a993f0";
+const view = { scale: 1, gap: 10, expanded: false, accent: null };
+const appsToggle = document.getElementById("appsToggle");
+const scaleSlider = document.getElementById("scaleSlider");
+const scaleVal = document.getElementById("scaleVal");
+const gapSlider = document.getElementById("gapSlider");
+const gapVal = document.getElementById("gapVal");
+const colorBtn = document.getElementById("colorBtn");
+const colorReset = document.getElementById("colorReset");
+const colorOk = document.getElementById("colorOk");
+const colorPanel = document.getElementById("colorPanel");
+const wheel = document.getElementById("wheel");
+const wheelDot = document.getElementById("wheelDot");
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const rgbToHex = (rgb) => "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
+// Farbton (0–360) und Sättigung (0–1) bei voller Helligkeit
+function hsToRgb(h, sat) {
+  const f = (n) => {
+    const k = (n + h / 60) % 6;
+    return 255 * (1 - sat * Math.max(0, Math.min(k, 4 - k, 1)));
+  };
+  return [f(5), f(3), f(1)];
+}
+function rgbToHs([r, g, b]) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  return [(h * 60 + 360) % 360, max ? d / max : 0];
+}
+
+function applyAccent() {
+  const st = document.documentElement.style;
+  if (view.accent) {
+    const [r, g, b] = hexToRgb(view.accent);
+    st.setProperty("--lav", view.accent);
+    st.setProperty("--lav-knob", `color-mix(in srgb, ${view.accent} 60%, white)`);
+    // Dunkle Farbe: helle Schrift darauf
+    st.setProperty("--on-lav", 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#1d1d1f" : "#ffffff");
+  } else {
+    st.removeProperty("--lav");
+    st.removeProperty("--lav-knob");
+    st.removeProperty("--on-lav");
+  }
+  // Punkt im Farbkreis an die aktuelle Farbe setzen
+  const [h, sat] = rgbToHs(hexToRgb(view.accent || LAVENDER));
+  const a = (h * Math.PI) / 180;
+  wheelDot.style.left = 60 + Math.cos(a) * sat * 60 + "px";
+  wheelDot.style.top = 60 + Math.sin(a) * sat * 60 + "px";
+}
+
+function applyView() {
+  document.documentElement.style.setProperty("--gap", view.gap + "px");
+  document.body.classList.toggle("collapsed", !view.expanded);
+  appsToggle.setAttribute("aria-expanded", String(view.expanded));
+  const label = view.expanded ? "Apps verbergen" : "Apps zeigen";
+  appsToggle.title = label;
+  appsToggle.setAttribute("aria-label", label);
+  scaleSlider.value = Math.round(view.scale * 100);
+  setFill(scaleSlider, (scaleSlider.value - 70) / 50);
+  scaleVal.textContent = scaleSlider.value + " %";
+  gapSlider.value = view.gap;
+  setFill(gapSlider, view.gap / 24);
+  gapVal.textContent = view.gap + " px";
+  applyAccent();
+  scheduleGlass();
+}
+
+// Speichern, immer eins nach dem anderen. Danach Fenster und Glas neu ausrichten,
+// weil sich bei neuer Größe die Umrechnung in Punkte ändert.
+let viewChain = Promise.resolve();
+function saveView() {
+  const args = { ...view, height: Math.ceil(root.scrollHeight) };
+  viewChain = viewChain
+    .then(() => invoke("set_view", args))
+    .then((saved) => {
+      if (saved.scale !== view.scale) Object.assign(view, { scale: saved.scale });
+      lastGlass = "";
+      fitWindow(true);
+    })
+    .catch((e) => flashError(String(e)));
+}
+
+appsToggle.addEventListener("click", () => {
+  view.expanded = !view.expanded;
+  if (view.expanded) reorder = true; // beim Ausklappen spielende Apps nach oben
+  applyView();
+  saveView();
+  if (view.expanded) refresh();
+});
+scaleSlider.addEventListener("input", () => {
+  setFill(scaleSlider, (scaleSlider.value - 70) / 50);
+  scaleVal.textContent = scaleSlider.value + " %";
+});
+// Die Größe erst beim Loslassen anwenden, sonst wandert der Regler unter der Maus weg.
+scaleSlider.addEventListener("change", () => {
+  view.scale = scaleSlider.value / 100;
+  saveView();
+});
+gapSlider.addEventListener("input", () => {
+  view.gap = Number(gapSlider.value);
+  applyView();
+});
+gapSlider.addEventListener("change", saveView);
+
+// Farbkreis: Farbton rundherum, nach außen kräftiger
+function drawWheel() {
+  const ctx = wheel.getContext("2d");
+  const n = wheel.width, c = n / 2, R = n / 2;
+  const img = ctx.createImageData(n, n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const dx = x + 0.5 - c, dy = y + 0.5 - c;
+      const r = Math.hypot(dx, dy);
+      if (r > R) continue;
+      const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+      const [cr, cg, cb] = hsToRgb(h, Math.min(1, r / R));
+      const i = (y * n + x) * 4;
+      img.data[i] = cr;
+      img.data[i + 1] = cg;
+      img.data[i + 2] = cb;
+      img.data[i + 3] = Math.round(255 * Math.min(1, R - r + 0.5));
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+// Der Farbkreis zeigt die Farbe sofort als Vorschau. Gespeichert wird erst mit „OK“;
+// wer ohne „OK“ schließt, bekommt die vorige Farbe zurück.
+let wheelDrawn = false;
+let savedAccent = null;
+function showWheel(open) {
+  if (open === !colorPanel.hidden) return;
+  if (open) savedAccent = view.accent;
+  else if (view.accent !== savedAccent) {
+    view.accent = savedAccent;
+    applyAccent();
+  }
+  colorPanel.hidden = !open;
+  colorBtn.setAttribute("aria-expanded", String(open));
+  if (open && !wheelDrawn) {
+    drawWheel();
+    wheelDrawn = true;
+  }
+  scheduleGlass();
+}
+function pickColor(e) {
+  const b = wheel.getBoundingClientRect();
+  const dx = e.clientX - b.left - b.width / 2, dy = e.clientY - b.top - b.height / 2;
+  const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+  const sat = Math.min(1, Math.hypot(dx, dy) / (b.width / 2));
+  view.accent = rgbToHex(hsToRgb(h, sat));
+  applyAccent();
+}
+let picking = false;
+wheel.addEventListener("pointerdown", (e) => {
+  picking = true;
+  wheel.setPointerCapture(e.pointerId);
+  pickColor(e);
+});
+wheel.addEventListener("pointermove", (e) => picking && pickColor(e));
+const endPick = () => (picking = false);
+wheel.addEventListener("pointerup", endPick);
+wheel.addEventListener("pointercancel", endPick);
+colorBtn.addEventListener("click", () => showWheel(colorPanel.hidden));
+colorReset.addEventListener("click", () => {
+  view.accent = null;
+  applyAccent();
+});
+colorOk.addEventListener("click", () => {
+  savedAccent = view.accent;
+  showWheel(false);
+  saveView();
+});
+
+invoke("load_view")
+  .then((v) => {
+    Object.assign(view, v);
+    applyView();
+  })
+  .catch(() => applyView());
 
 function paintOutput() {
   const s = out.state;
@@ -397,17 +590,17 @@ function scheduleGlass() {
   window.addEventListener("resize", scheduleGlass);
 }
 
-// ---------- Fensterhöhe an Inhalt anpassen ----------
-const root = document.getElementById("root");
+// ---------- Fenstergröße an Inhalt anpassen ----------
 let lastHeight = 0;
-new ResizeObserver(() => {
+function fitWindow(force) {
   const h = Math.ceil(root.scrollHeight);
-  if (Math.abs(h - lastHeight) >= 1) {
+  if (force || Math.abs(h - lastHeight) >= 1) {
     lastHeight = h;
     invoke("fit_window", { height: h }).catch(() => {});
   }
   scheduleGlass();
-}).observe(root);
+}
+new ResizeObserver(() => fitWindow(false)).observe(root);
 
 // Escape schließt das Fenster-Menü bzw. die Geräteliste
 document.addEventListener("keydown", (e) => {
