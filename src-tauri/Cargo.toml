@@ -1,0 +1,13 @@
+[package]
+name = "volmix"
+version = "0.1.0"
+description = "Lautstärkemixer pro App für macOS"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+volmix-audio = { path = "../volmix-audio" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }

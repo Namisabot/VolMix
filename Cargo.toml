@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["volmix-audio", "src-tauri"]
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

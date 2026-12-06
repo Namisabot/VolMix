@@ -1,0 +1,140 @@
+//! Kleine Hilfsfunktionen rund um die Core Audio Property-API.
+
+use std::ffi::c_void;
+use std::mem::{size_of, MaybeUninit};
+use std::ptr::NonNull;
+
+use objc2_core_audio::*;
+use objc2_core_foundation::{CFRetained, CFString};
+
+pub type OSStatus = i32;
+
+#[derive(Debug)]
+pub struct CaError {
+    pub what: &'static str,
+    pub status: OSStatus,
+}
+
+impl std::fmt::Display for CaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let b = self.status.to_be_bytes();
+        if b.iter().all(|c| c.is_ascii_graphic()) {
+            write!(f, "{} fehlgeschlagen: '{}'", self.what, String::from_utf8_lossy(&b))
+        } else {
+            write!(f, "{} fehlgeschlagen: {}", self.what, self.status)
+        }
+    }
+}
+
+impl std::error::Error for CaError {}
+
+pub fn check(what: &'static str, status: OSStatus) -> Result<(), CaError> {
+    if status == 0 { Ok(()) } else { Err(CaError { what, status }) }
+}
+
+pub fn addr(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: scope,
+        mElement: kAudioObjectPropertyElementMain,
+    }
+}
+
+/// Liest eine Property fester Größe.
+pub fn get<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32) -> Result<T, CaError> {
+    let mut a = addr(selector, scope);
+    let mut size = size_of::<T>() as u32;
+    let mut out = MaybeUninit::<T>::uninit();
+    let st = unsafe {
+        AudioObjectGetPropertyData(
+            obj,
+            NonNull::from(&mut a),
+            0,
+            std::ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::new_unchecked(out.as_mut_ptr() as *mut c_void),
+        )
+    };
+    check("AudioObjectGetPropertyData", st)?;
+    Ok(unsafe { out.assume_init() })
+}
+
+/// Liest eine Property variabler Länge als Vec<T>.
+pub fn get_vec<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32) -> Result<Vec<T>, CaError> {
+    let mut a = addr(selector, scope);
+    let mut size: u32 = 0;
+    let st = unsafe {
+        AudioObjectGetPropertyDataSize(obj, NonNull::from(&mut a), 0, std::ptr::null(), NonNull::from(&mut size))
+    };
+    check("AudioObjectGetPropertyDataSize", st)?;
+    let n = size as usize / size_of::<T>();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let mut v: Vec<T> = Vec::with_capacity(n);
+    let st = unsafe {
+        AudioObjectGetPropertyData(
+            obj,
+            NonNull::from(&mut a),
+            0,
+            std::ptr::null(),
+            NonNull::from(&mut size),
+            NonNull::new_unchecked(v.as_mut_ptr() as *mut c_void),
+        )
+    };
+    check("AudioObjectGetPropertyData", st)?;
+    unsafe { v.set_len(size as usize / size_of::<T>()) };
+    Ok(v)
+}
+
+/// Liest eine CFString-Property (Rückgabe ist laut Core-Audio-Konvention +1 retained).
+pub fn get_string(obj: AudioObjectID, selector: u32, scope: u32) -> Result<String, CaError> {
+    let raw: *const CFString = get(obj, selector, scope)?;
+    let Some(ptr) = NonNull::new(raw as *mut CFString) else {
+        return Ok(String::new());
+    };
+    let s: CFRetained<CFString> = unsafe { CFRetained::from_raw(ptr) };
+    Ok(s.to_string())
+}
+
+pub fn default_output_device() -> Result<AudioObjectID, CaError> {
+    get(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+    )
+}
+
+pub fn device_uid(dev: AudioObjectID) -> Result<String, CaError> {
+    get_string(dev, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal)
+}
+
+/// Anzahl der Kanäle eines Geräts in einem Scope (Input/Output).
+pub fn channel_count(dev: AudioObjectID, scope: u32) -> u32 {
+    // AudioBufferList hat variable Länge, daher als Bytes lesen.
+    let Ok(bytes) = get_vec::<u8>(dev, kAudioDevicePropertyStreamConfiguration, scope) else {
+        return 0;
+    };
+    if bytes.len() < 4 {
+        return 0;
+    }
+    let n_buffers = u32::from_ne_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    // Layout: u32 mNumberBuffers, (Padding auf 8), dann AudioBuffer{u32 ch, u32 size, *mut data}
+    let first = std::mem::offset_of!(objc2_core_audio_types::AudioBufferList, mBuffers);
+    let stride = size_of::<objc2_core_audio_types::AudioBuffer>();
+    let mut total = 0;
+    for i in 0..n_buffers {
+        let off = first + i * stride;
+        if off + 4 > bytes.len() {
+            break;
+        }
+        total += u32::from_ne_bytes(bytes[off..off + 4].try_into().unwrap());
+    }
+    total
+}
+
+/// Bevorzugte Stereo-Kanäle (1-basiert) des Ausgabegeräts, Standard [1, 2].
+pub fn preferred_stereo(dev: AudioObjectID) -> [u32; 2] {
+    get::<[u32; 2]>(dev, kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput)
+        .unwrap_or([1, 2])
+}

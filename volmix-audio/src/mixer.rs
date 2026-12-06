@@ -1,0 +1,139 @@
+//! Der Mixer: hält pro App den Zustand und baut Taps nur bei Bedarf.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Serialize;
+
+use crate::procs::{self, AppGroup};
+use crate::store::{Setting, Store};
+use crate::tap::AppTap;
+use crate::{ca, icon};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppInfo {
+    pub key: String,
+    pub name: String,
+    /// PNG als data:-URL (oder leer)
+    pub icon: String,
+    /// 0.0 ... 1.0
+    pub volume: f32,
+    pub muted: bool,
+    /// Spielt die App gerade Ton ab?
+    pub playing: bool,
+}
+
+#[derive(Default)]
+pub struct Mixer {
+    store: Store,
+    groups: Vec<AppGroup>,
+    taps: HashMap<String, AppTap>,
+    /// Apps, die in dieser Sitzung schon einmal Ton abgespielt haben.
+    seen_playing: HashSet<String>,
+    names: HashMap<String, String>,
+    icons: HashMap<String, String>,
+    pub last_error: Option<String>,
+}
+
+impl Mixer {
+    pub fn new() -> Self {
+        let mut m = Self { store: Store::load(), ..Default::default() };
+        m.refresh();
+        m
+    }
+
+    /// Prozessliste neu einlesen und Taps an Einstellungen/Ausgabegerät anpassen.
+    /// Etwa einmal pro Sekunde aufrufen.
+    pub fn refresh(&mut self) {
+        let procs = procs::list_processes();
+        self.groups = procs::group_by_app(&procs);
+
+        let current_uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
+        let live: HashSet<String> = self.groups.iter().map(|g| g.key.clone()).collect();
+
+        // Taps von beendeten Apps entfernen.
+        self.taps.retain(|k, _| live.contains(k));
+
+        for g in self.groups.clone() {
+            if g.running_output {
+                self.seen_playing.insert(g.key.clone());
+            }
+            if !self.names.contains_key(&g.key) {
+                let name = icon::name_for_pid(g.main_pid).unwrap_or_else(|| fallback_name(&g.key));
+                self.names.insert(g.key.clone(), name);
+            }
+            if !self.icons.contains_key(&g.key) {
+                self.icons.insert(g.key.clone(), icon::icon_data_url(g.main_pid).unwrap_or_default());
+            }
+            self.reconcile(&g, &current_uid);
+        }
+    }
+
+    /// Sorgt dafür, dass genau dann ein (passender) Tap existiert, wenn nötig.
+    fn reconcile(&mut self, g: &AppGroup, current_uid: &str) {
+        let setting = self.store.get(&g.key);
+        if setting.is_neutral() {
+            self.taps.remove(&g.key);
+            return;
+        }
+        if let Some(t) = self.taps.get(&g.key) {
+            if t.objects == g.objects && t.output_uid == current_uid {
+                t.shared.set_gain(setting.gain());
+                return;
+            }
+            // Prozesse oder Ausgabegerät haben sich geändert: neu bauen.
+            self.taps.remove(&g.key);
+        }
+        match AppTap::new(&g.key, &g.objects, setting.gain()) {
+            Ok(t) => {
+                self.taps.insert(g.key.clone(), t);
+                self.last_error = None;
+            }
+            Err(e) => self.last_error = Some(format!("{}: {e}", g.key)),
+        }
+    }
+
+    pub fn apps(&self) -> Vec<AppInfo> {
+        let mut v: Vec<AppInfo> = self
+            .groups
+            .iter()
+            .filter(|g| self.seen_playing.contains(&g.key) || self.taps.contains_key(&g.key))
+            .map(|g| {
+                let s = self.store.get(&g.key);
+                AppInfo {
+                    key: g.key.clone(),
+                    name: self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key)),
+                    icon: self.icons.get(&g.key).cloned().unwrap_or_default(),
+                    volume: s.volume,
+                    muted: s.muted,
+                    playing: g.running_output,
+                }
+            })
+            .collect();
+        v.sort_by(|a, b| b.playing.cmp(&a.playing).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        v
+    }
+
+    pub fn set_volume(&mut self, key: &str, volume: f32) {
+        let mut s = self.store.get(key);
+        s.volume = volume.clamp(0.0, 1.0);
+        self.apply(key, s);
+    }
+
+    pub fn set_muted(&mut self, key: &str, muted: bool) {
+        let mut s = self.store.get(key);
+        s.muted = muted;
+        self.apply(key, s);
+    }
+
+    fn apply(&mut self, key: &str, s: Setting) {
+        self.store.set(key, s);
+        let uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
+        if let Some(g) = self.groups.iter().find(|g| g.key == key).cloned() {
+            self.reconcile(&g, &uid);
+        }
+    }
+}
+
+fn fallback_name(key: &str) -> String {
+    key.rsplit('.').next().unwrap_or(key).to_string()
+}
