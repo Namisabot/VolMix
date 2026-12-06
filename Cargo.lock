@@ -2160,6 +2160,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb1ed90bfaa2ecfa46b66e17d0b343fb10a8d95148437c083ce309a676957ea"
 dependencies = [
+ "bitflags",
  "block2",
  "objc2",
  "objc2-app-kit",

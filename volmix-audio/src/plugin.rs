@@ -19,13 +19,13 @@ use log::{info, warn};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, msg_send};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSViewController, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSViewController, NSWindow, NSWindowStyleMask};
 use objc2_audio_toolbox::{
-    AUAudioUnit, AUAudioUnitBus, AudioComponentDescription, AudioComponentInstantiationOptions, AudioUnitRenderActionFlags,
+    AUAudioUnit, AUAudioUnitBus, AUAudioUnitV2Bridge, AudioComponentDescription, AudioComponentInstantiationOptions, AudioUnitRenderActionFlags,
     kAudioUnitType_Effect, kAudioUnitType_MusicEffect,
 };
 use objc2_avf_audio::{AVAudioFormat, AVAudioUnitComponentManager};
-use objc2_core_audio_kit::{AUAudioUnit_ViewController, AUGenericViewController};
+use objc2_core_audio_kit::{AUAudioUnit_ViewController, AUGenericView, AUGenericViewDisplayFlags, AUGenericViewController};
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 use objc2_foundation::{
     NSData, NSDictionary, NSError, NSPoint, NSPropertyListFormat, NSPropertyListMutabilityOptions, NSPropertyListSerialization,
@@ -187,7 +187,7 @@ struct Stats {
     pulls: AtomicU64,
     other_bus: AtomicU64,
     /// Welche Oberfläche das Fenster zeigt
-    view: Mutex<&'static str>,
+    view: Mutex<String>,
 }
 
 // ---------- Einstellungen ----------
@@ -529,6 +529,8 @@ fn show_window(au: SendAu, id: u64, title: String, stats: Arc<Stats>) {
         w.setTitle(&NSString::from_str(&title));
         w.makeKeyAndOrderFront(None);
         NSApplication::sharedApplication(mtm).activate();
+        let size = w.frame().size;
+        info!("audio unit {}: window to front, {:.0}×{:.0}, visible: {}", stats.id, size.width, size.height, w.isVisible());
         return;
     }
     let answered = Arc::new(AtomicBool::new(false));
@@ -562,19 +564,27 @@ fn build_window(au: SendAu, id: u64, title: String, vc: SendVc, stats: Arc<Stats
     if WINDOWS.with(|ws| ws.borrow().contains_key(&id)) {
         return show_window(au, id, title, stats);
     }
-    *stats.view.lock().unwrap_or_else(|e| e.into_inner()) = kind;
-    let vc: Retained<NSViewController> = match vc.0 {
-        Some(vc) => vc,
-        None => {
-            let g = unsafe { AUGenericViewController::new(mtm) };
-            unsafe { g.setAuAudioUnit(Some(&au.0)) };
-            Retained::into_super(g)
-        }
+    // Ohne eigene Oberfläche: bei älteren Plugins (Audio Unit v2, z. B. Apples eigene)
+    // die klassische Regler-Ansicht von macOS, sonst die neuere.
+    let (content, how) = match vc.0 {
+        Some(vc) => (Content::Controller(vc), "plugin view"),
+        None => match classic_view(&au.0, mtm) {
+            Some(view) => (Content::View(view), "classic AUGenericView"),
+            None => {
+                let g = unsafe { AUGenericViewController::new(mtm) };
+                unsafe { g.setAuAudioUnit(Some(&au.0)) };
+                (Content::Controller(Retained::into_super(g)), "AUGenericViewController")
+            }
+        },
     };
-    let mut size = vc.preferredContentSize();
-    if size.width < 80.0 || size.height < 60.0 {
-        size = vc.view().frame().size;
-    }
+    *stats.view.lock().unwrap_or_else(|e| e.into_inner()) = format!("{kind}, {how}");
+    let mut size = match &content {
+        Content::Controller(vc) => {
+            let preferred = vc.preferredContentSize();
+            if preferred.width < 80.0 || preferred.height < 60.0 { vc.view().frame().size } else { preferred }
+        }
+        Content::View(v) => v.frame().size,
+    };
     if size.width < 80.0 || size.height < 60.0 {
         size = NSSize::new(480.0, 320.0);
     }
@@ -592,13 +602,38 @@ fn build_window(au: SendAu, id: u64, title: String, vc: SendVc, stats: Arc<Stats
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setContentViewController(Some(&vc));
+    match &content {
+        Content::Controller(vc) => window.setContentViewController(Some(vc)),
+        Content::View(v) => window.setContentView(Some(v)),
+    }
     window.setTitle(&NSString::from_str(&title));
     window.center();
     window.makeKeyAndOrderFront(None);
     NSApplication::sharedApplication(mtm).activate();
     WINDOWS.with(|ws| ws.borrow_mut().insert(id, window));
-    info!("audio unit {}: window open, {kind} view, {:.0}×{:.0}", stats.id, size.width, size.height);
+    info!("audio unit {}: window open, {kind}, {how}, {:.0}×{:.0}", stats.id, size.width, size.height);
+}
+
+/// Was im Fenster eines Plugins steht.
+enum Content {
+    Controller(Retained<NSViewController>),
+    View(Retained<NSView>),
+}
+
+/// Die klassische Regler-Ansicht von macOS für eine Audio Unit v2 (alle Parameter als
+/// Regler). `None` bei neueren Audio Units.
+fn classic_view(au: &AUAudioUnit, mtm: MainThreadMarker) -> Option<Retained<NSView>> {
+    let obj: &AnyObject = au;
+    let bridge = obj.downcast_ref::<AUAudioUnitV2Bridge>()?;
+    let unit = unsafe { bridge.audioUnit() };
+    if unit.is_null() {
+        return None;
+    }
+    let flags = AUGenericViewDisplayFlags::ViewTitleDisplayFlag
+        | AUGenericViewDisplayFlags::ViewPropertiesDisplayFlag
+        | AUGenericViewDisplayFlags::ViewParametersDisplayFlag;
+    let view = unsafe { AUGenericView::initWithAudioUnit_displayFlags(AUGenericView::alloc(mtm), unit, flags) };
+    Some(Retained::into_super(view))
 }
 
 #[cfg(test)]
