@@ -40,9 +40,14 @@ pub fn addr(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
     }
 }
 
-/// Liest eine Property fester Größe.
+/// Liest eine Property fester Größe (Element "Main").
 pub fn get<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32) -> Result<T, CaError> {
-    let mut a = addr(selector, scope);
+    get_el(obj, selector, scope, kAudioObjectPropertyElementMain)
+}
+
+/// Liest eine Property fester Größe für ein bestimmtes Element (z. B. Kanal).
+pub fn get_el<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32, element: u32) -> Result<T, CaError> {
+    let mut a = AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
     let mut size = size_of::<T>() as u32;
     let mut out = MaybeUninit::<T>::uninit();
     let st = unsafe {
@@ -57,6 +62,34 @@ pub fn get<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32) -> Result<T, 
     };
     check("AudioObjectGetPropertyData", st)?;
     Ok(unsafe { out.assume_init() })
+}
+
+/// Schreibt eine Property fester Größe für ein bestimmtes Element.
+pub fn set_el<T: Copy>(obj: AudioObjectID, selector: u32, scope: u32, element: u32, value: T) -> Result<(), CaError> {
+    let mut a = AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
+    let mut v = value;
+    let st = unsafe {
+        AudioObjectSetPropertyData(
+            obj,
+            NonNull::from(&mut a),
+            0,
+            std::ptr::null(),
+            size_of::<T>() as u32,
+            NonNull::new_unchecked(&mut v as *mut T as *mut c_void),
+        )
+    };
+    check("AudioObjectSetPropertyData", st)
+}
+
+/// Gibt es die Property und darf sie geändert werden?
+pub fn settable(obj: AudioObjectID, selector: u32, scope: u32, element: u32) -> bool {
+    let mut a = AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: element };
+    if !unsafe { AudioObjectHasProperty(obj, NonNull::from(&mut a)) } {
+        return false;
+    }
+    let mut out: u8 = 0;
+    let st = unsafe { AudioObjectIsPropertySettable(obj, NonNull::from(&mut a), NonNull::from(&mut out)) };
+    st == 0 && out != 0
 }
 
 /// Liest eine Property variabler Länge als Vec<T>.

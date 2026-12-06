@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{ActivationPolicy, AppHandle, Manager, PhysicalPosition, State, WindowEvent};
-use volmix_audio::{AppInfo, Mixer};
+use tauri::{ActivationPolicy, AppHandle, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
+use volmix_audio::{AppInfo, Mixer, OutputState};
+
+/// Breite des Fensters (logische Punkte). Die Höhe passt sich dem Inhalt an.
+const WIDTH: f64 = 360.0;
+const MAX_HEIGHT: f64 = 680.0;
 
 struct AppState {
     mixer: Arc<Mutex<Mixer>>,
@@ -18,24 +22,65 @@ struct AppState {
 
 #[derive(Serialize)]
 struct Snapshot {
+    output: OutputState,
     apps: Vec<AppInfo>,
     error: Option<String>,
 }
 
+// Alle Befehle laufen "async", also nicht im Haupt-Thread: Core-Audio-Aufrufe
+// können kurz blockieren und sollen die Oberfläche nicht einfrieren.
+
 #[tauri::command]
-fn get_apps(state: State<AppState>) -> Snapshot {
+async fn get_state(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let m = state.mixer.lock().unwrap();
-    Snapshot { apps: m.apps(), error: m.last_error.clone() }
+    Ok(Snapshot { output: m.output(), apps: m.apps(), error: m.last_error.clone() })
 }
 
 #[tauri::command]
-fn set_volume(state: State<AppState>, key: String, volume: f32) {
+async fn set_volume(state: State<'_, AppState>, key: String, volume: f32) -> Result<(), String> {
     state.mixer.lock().unwrap().set_volume(&key, volume);
+    Ok(())
 }
 
 #[tauri::command]
-fn set_muted(state: State<AppState>, key: String, muted: bool) {
+async fn set_muted(state: State<'_, AppState>, key: String, muted: bool) -> Result<(), String> {
     state.mixer.lock().unwrap().set_muted(&key, muted);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_output_volume(state: State<'_, AppState>, volume: f32) -> Result<(), String> {
+    state.mixer.lock().unwrap().set_output_volume(volume);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_output_muted(state: State<'_, AppState>, muted: bool) -> Result<(), String> {
+    state.mixer.lock().unwrap().set_output_muted(muted);
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_output_device(state: State<'_, AppState>, id: u32) -> Result<(), String> {
+    state.mixer.lock().unwrap().set_output_device(id);
+    Ok(())
+}
+
+/// Passt die Fensterhöhe an den Inhalt an; die Oberkante bleibt, wo sie ist.
+#[tauri::command]
+async fn fit_window(window: WebviewWindow, height: f64) -> Result<(), String> {
+    let h = height.clamp(120.0, MAX_HEIGHT).round();
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    window.set_size(LogicalSize::new(WIDTH, h)).map_err(|e| e.to_string())?;
+    window.set_position(pos).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.mixer.lock().unwrap().shutdown();
+    app.exit(0);
+    Ok(())
 }
 
 fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
@@ -48,14 +93,26 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
     if state.last_hidden.lock().unwrap().elapsed() < Duration::from_millis(250) {
         return;
     }
-    // Fenster mittig unter dem Menüleisten-Symbol platzieren.
+    // Fenster mittig unter dem Menüleisten-Symbol platzieren, aber nicht über den Bildschirmrand hinaus.
     let scale = w.scale_factor().unwrap_or(2.0);
     let pos = icon_rect.position.to_physical::<f64>(scale);
     let size = icon_rect.size.to_physical::<f64>(scale);
     let win = w.outer_size().unwrap_or_default();
-    let x = pos.x + size.width / 2.0 - win.width as f64 / 2.0;
-    let y = pos.y + size.height + 4.0 * scale;
-    let _ = w.set_position(PhysicalPosition::new(x.max(0.0), y));
+    let mut x = pos.x + size.width / 2.0 - win.width as f64 / 2.0;
+    let y = pos.y + size.height + 6.0 * scale;
+    if let Ok(monitors) = w.available_monitors() {
+        let screen = monitors.into_iter().find(|m| {
+            let (mp, ms) = (m.position(), m.size());
+            pos.x >= mp.x as f64 && pos.x < mp.x as f64 + ms.width as f64
+        });
+        if let Some(m) = screen {
+            let margin = 8.0 * scale;
+            let right = m.position().x as f64 + m.size().width as f64 - margin;
+            let left = m.position().x as f64 + margin;
+            x = x.min(right - win.width as f64).max(left);
+        }
+    }
+    let _ = w.set_position(PhysicalPosition::new(x, y));
     let _ = w.show();
     let _ = w.set_focus();
 }
@@ -72,7 +129,16 @@ fn main() {
 
     tauri::Builder::default()
         .manage(AppState { mixer, last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)) })
-        .invoke_handler(tauri::generate_handler![get_apps, set_volume, set_muted])
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            set_volume,
+            set_muted,
+            set_output_volume,
+            set_output_muted,
+            set_output_device,
+            fit_window,
+            quit
+        ])
         .setup(|app| {
             // Kein Dock-Symbol, nur Menüleiste.
             app.set_activation_policy(ActivationPolicy::Accessory);
@@ -87,6 +153,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     if event.id() == "quit" {
+                        app.state::<AppState>().mixer.lock().unwrap().shutdown();
                         app.exit(0);
                     }
                 })

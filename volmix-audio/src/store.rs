@@ -34,6 +34,8 @@ impl Setting {
 pub struct Store {
     pub settings: HashMap<String, Setting>,
     path: Option<PathBuf>,
+    /// Ungespeicherte Änderungen (gespeichert wird gebündelt, nicht bei jeder Reglerbewegung).
+    dirty: bool,
 }
 
 impl Store {
@@ -44,7 +46,7 @@ impl Store {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Self { settings, path }
+        Self { settings, path, dirty: false }
     }
 
     pub fn get(&self, key: &str) -> Setting {
@@ -57,10 +59,15 @@ impl Store {
         } else {
             self.settings.insert(key.to_string(), s);
         }
-        self.save();
+        self.dirty = true;
     }
 
-    fn save(&self) {
+    /// Speichert, falls sich seit dem letzten Mal etwas geändert hat.
+    pub fn flush(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
         let Some(p) = &self.path else { return };
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);

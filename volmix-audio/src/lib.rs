@@ -17,6 +17,8 @@ mod icon;
 mod mixer;
 mod procs;
 mod store;
+pub mod system;
 mod tap;
 
 pub use mixer::{AppInfo, Mixer};
+pub use system::{OutputDevice, OutputState};

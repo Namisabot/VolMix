@@ -6,12 +6,39 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header>
-    <h1>Lautstärkemixer</h1>
-  </header>
-  <div id="error" hidden></div>
-  <ul id="apps"></ul>
-  <p id="empty" hidden>Gerade spielt keine App Ton ab.<br />Starte z.&nbsp;B. Musik oder ein Video.</p>
+  <main id="root">
+    <header class="top">
+      <span class="title">VolMix</span>
+      <button id="menuBtn" class="round small" title="Mehr" aria-label="Mehr">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+      </button>
+      <div id="menu" class="menu tile" hidden>
+        <button id="quitBtn">VolMix beenden</button>
+      </div>
+    </header>
+
+    <!-- Systembereich: Ausgabegerät und Gesamtlautstärke -->
+    <section class="tile" id="outputTile">
+      <div class="tile-head">
+        <div class="titles">
+          <div class="tile-title">Ton</div>
+          <div class="tile-sub" id="deviceName">–</div>
+        </div>
+        <button id="deviceBtn" class="round" title="Ausgabegerät wählen" aria-label="Ausgabegerät wählen"></button>
+      </div>
+      <div class="slider-row">
+        <button id="outMute" class="icon-btn" title="Stumm schalten" aria-label="Stumm schalten"></button>
+        <input id="outSlider" type="range" min="0" max="100" step="1" aria-label="Gesamtlautstärke" />
+        <span id="outPct" class="pct">–</span>
+      </div>
+      <div id="deviceList" class="device-list" hidden></div>
+    </section>
+
+    <div class="section-label">Apps</div>
+    <section id="apps" class="app-list"></section>
+    <div id="empty" class="tile empty" hidden>Gerade spielt keine App Ton ab.<br />Starte z.&nbsp;B. Musik oder ein Video.</div>
+    <div id="error" class="tile error" hidden></div>
+  </main>
   <script src="main.js"></script>
 </body>
 </html>

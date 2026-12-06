@@ -1,111 +1,256 @@
-// VolMix Oberfläche: holt jede Sekunde die App-Liste und schickt Änderungen an Rust.
+// VolMix Oberfläche: holt jede Sekunde den Zustand aus Rust und schickt Änderungen zurück.
 const { invoke } = window.__TAURI__.core;
 
-const list = document.getElementById("apps");
-const empty = document.getElementById("empty");
-const errorBox = document.getElementById("error");
-const rows = new Map(); // key -> { li, slider, ... }
-let dragging = null;     // key des Reglers, der gerade bewegt wird
+// ---------- Symbole (eigene, einfache SVGs) ----------
+const ICONS = {
+  speaker0: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/></svg>',
+  speaker1: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  speaker2: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.6a7.6 7.6 0 0 1 0 10.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  muted: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/><path d="M15.5 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  builtin: '<svg viewBox="0 0 24 24"><path d="M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5V15H5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 17h19l-1 2h-17z"/></svg>',
+  bluetooth: '<svg viewBox="0 0 24 24"><path d="M4.5 15v-2.5a7.5 7.5 0 0 1 15 0V15" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3.5" y="13.5" width="4" height="6.5" rx="1.6"/><rect x="16.5" y="13.5" width="4" height="6.5" rx="1.6"/></svg>',
+  usb: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="14" r="2.8"/><circle cx="12" cy="8" r="1.3"/></svg>',
+  hdmi: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  airplay: '<svg viewBox="0 0 24 24"><path d="M7 16.5a7 7 0 1 1 10 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.6 13.6a3.3 3.3 0 1 1 4.8 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 15l4 5H8z"/></svg>',
+  other: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="14.5" r="3"/><circle cx="12" cy="7.5" r="1.2"/></svg>',
+};
+const speakerIcon = (muted, v) => (muted || v === 0 ? ICONS.muted : v < 0.34 ? ICONS.speaker0 : v < 0.67 ? ICONS.speaker1 : ICONS.speaker2);
+const pctText = (v) => Math.round(v * 100) + " %";
 
-function speaker(muted, volume) {
-  if (muted || volume === 0) return "🔇";
-  if (volume < 0.5) return "🔉";
-  return "🔊";
+// ---------- Befehle an Rust: pro Regler immer nur der neueste Wert, in Reihenfolge ----------
+const queues = new Map();
+function send(id, cmd, args) {
+  let q = queues.get(id);
+  if (!q) queues.set(id, (q = { busy: false, next: null }));
+  q.next = { cmd, args };
+  if (!q.busy) pump(q);
+}
+async function pump(q) {
+  q.busy = true;
+  while (q.next) {
+    const { cmd, args } = q.next;
+    q.next = null;
+    try { await invoke(cmd, args); } catch (e) { showError(String(e)); }
+  }
+  q.busy = false;
 }
 
+// Während der Nutzer etwas ändert, Werte vom Server kurz ignorieren (sonst springt der Regler).
+const holdUntil = new Map();
+const hold = (id) => holdUntil.set(id, Date.now() + 900);
+const held = (id) => (holdUntil.get(id) || 0) > Date.now();
+
+function setFill(slider, v) { slider.style.setProperty("--p", Math.round(v * 100) + "%"); }
+
+const errorBox = document.getElementById("error");
+function showError(msg) {
+  errorBox.textContent = msg || "";
+  errorBox.hidden = !msg;
+}
+
+// ---------- Systembereich ----------
+const out = {
+  name: document.getElementById("deviceName"),
+  btn: document.getElementById("deviceBtn"),
+  mute: document.getElementById("outMute"),
+  slider: document.getElementById("outSlider"),
+  pct: document.getElementById("outPct"),
+  list: document.getElementById("deviceList"),
+  state: null,
+};
+
+out.slider.addEventListener("input", () => {
+  const v = out.slider.value / 100;
+  hold("out");
+  out.state.volume = v;
+  if (out.state.muted && v > 0 && out.state.can_mute) {
+    out.state.muted = false;
+    send("outmute", "set_output_muted", { muted: false });
+  }
+  paintOutput();
+  send("outvol", "set_output_volume", { volume: v });
+});
+out.mute.addEventListener("click", () => {
+  if (!out.state) return;
+  hold("out");
+  out.state.muted = !out.state.muted;
+  paintOutput();
+  send("outmute", "set_output_muted", { muted: out.state.muted });
+});
+out.btn.addEventListener("click", () => {
+  out.list.hidden = !out.list.hidden;
+  out.btn.classList.toggle("active", !out.list.hidden);
+  if (!out.list.hidden) paintDevices();
+});
+
+function paintOutput() {
+  const s = out.state;
+  if (!s) return;
+  const cur = s.devices.find((d) => d.id === s.current);
+  out.name.textContent = cur ? cur.name : "Kein Ausgabegerät";
+  out.btn.innerHTML = ICONS[cur ? cur.kind : "other"] || ICONS.other;
+  const hasVol = s.volume !== null && s.volume !== undefined;
+  out.slider.disabled = !hasVol;
+  out.mute.disabled = !s.can_mute;
+  const v = hasVol ? s.volume : 0;
+  if (!held("out")) out.slider.value = Math.round(v * 100);
+  setFill(out.slider, v);
+  out.pct.textContent = !hasVol ? "–" : s.muted ? "stumm" : pctText(v);
+  out.mute.innerHTML = speakerIcon(s.muted, v);
+  out.mute.title = s.muted ? "Ton einschalten" : "Stumm schalten";
+}
+
+function paintDevices() {
+  const s = out.state;
+  if (!s) return;
+  out.list.replaceChildren(
+    ...s.devices.map((d) => {
+      const b = document.createElement("button");
+      b.className = "device" + (d.id === s.current ? " current" : "");
+      b.innerHTML = `<span class="dev-icon">${ICONS[d.kind] || ICONS.other}</span><span class="dev-name"></span>`;
+      b.querySelector(".dev-name").textContent = d.name;
+      b.addEventListener("click", async () => {
+        s.current = d.id;
+        out.list.hidden = true;
+        out.btn.classList.remove("active");
+        paintOutput();
+        try { await invoke("set_output_device", { id: d.id }); } catch (e) { showError(String(e)); }
+        refresh();
+      });
+      return b;
+    })
+  );
+}
+
+// ---------- Apps ----------
+const list = document.getElementById("apps");
+const empty = document.getElementById("empty");
+const rows = new Map(); // key -> Zeile
+
 function makeRow(app) {
-  const li = document.createElement("li");
-  li.className = "app";
+  const el = document.createElement("div");
+  el.className = "tile app";
+  el.innerHTML = `
+    ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
+    <div class="app-main">
+      <div class="app-head"><span class="app-name"></span><span class="pct"></span></div>
+      <div class="slider-row">
+        <button class="icon-btn mute"></button>
+        <input type="range" min="0" max="100" step="1">
+      </div>
+    </div>`;
+  const r = {
+    el,
+    app,
+    name: el.querySelector(".app-name"),
+    pct: el.querySelector(".pct"),
+    mute: el.querySelector(".mute"),
+    slider: el.querySelector("input"),
+  };
+  r.slider.setAttribute("aria-label", "Lautstärke " + app.name);
 
-  const icon = app.icon ? Object.assign(document.createElement("img"), { src: app.icon, alt: "" })
-                        : Object.assign(document.createElement("div"), { className: "noicon" });
-
-  const name = document.createElement("div");
-  name.className = "name";
-  const dot = document.createElement("span");
-  const label = document.createElement("span");
-  const pct = document.createElement("span");
-  pct.className = "pct";
-  name.append(dot, label, pct);
-
-  const slider = document.createElement("input");
-  slider.type = "range";
-  slider.min = 0;
-  slider.max = 100;
-
-  const mute = document.createElement("button");
-  mute.className = "mute";
-  mute.title = "Stumm schalten";
-
-  slider.addEventListener("pointerdown", () => (dragging = app.key));
-  slider.addEventListener("pointerup", () => (dragging = null));
-  slider.addEventListener("input", () => {
-    const v = slider.value / 100;
-    const r = rows.get(app.key);
+  r.slider.addEventListener("input", () => {
+    const v = r.slider.value / 100;
+    hold(app.key);
     r.app.volume = v;
     if (r.app.muted && v > 0) {
       r.app.muted = false;
-      invoke("set_muted", { key: app.key, muted: false });
+      send("mute:" + app.key, "set_muted", { key: app.key, muted: false });
     }
-    paint(r);
-    invoke("set_volume", { key: app.key, volume: v });
+    paintRow(r);
+    send("vol:" + app.key, "set_volume", { key: app.key, volume: v });
   });
-  mute.addEventListener("click", () => {
-    const r = rows.get(app.key);
+  r.mute.addEventListener("click", () => {
+    hold(app.key);
     r.app.muted = !r.app.muted;
-    paint(r);
-    invoke("set_muted", { key: app.key, muted: r.app.muted });
+    paintRow(r);
+    send("mute:" + app.key, "set_muted", { key: app.key, muted: r.app.muted });
   });
-
-  li.append(icon, name, mute, slider);
-  return { li, dot, label, pct, slider, mute, app };
+  return r;
 }
 
-function paint(r) {
-  const { app } = r;
-  const p = Math.round(app.volume * 100);
-  r.label.textContent = app.name;
-  r.dot.className = "dot" + (app.playing ? "" : " off");
-  r.pct.textContent = app.muted ? "stumm" : p + " %";
-  if (dragging !== app.key) r.slider.value = p;
-  r.slider.style.setProperty("--p", p + "%");
-  r.mute.textContent = speaker(app.muted, app.volume);
-  r.li.classList.toggle("muted", app.muted);
+function paintRow(r) {
+  const a = r.app;
+  r.name.textContent = a.name;
+  r.pct.textContent = a.muted ? "stumm" : pctText(a.volume);
+  if (!held(a.key)) r.slider.value = Math.round(a.volume * 100);
+  setFill(r.slider, a.volume);
+  r.mute.innerHTML = speakerIcon(a.muted, a.volume);
+  r.mute.title = a.muted ? "Ton einschalten" : "Stumm schalten";
+  r.el.classList.toggle("muted", a.muted);
+  r.el.classList.toggle("idle", !a.playing);
+  r.el.title = a.playing ? "" : "Spielt gerade keinen Ton ab";
 }
 
+// ---------- Daten holen ----------
 async function refresh() {
   let snap;
   try {
-    snap = await invoke("get_apps");
+    snap = await invoke("get_state");
   } catch (e) {
-    errorBox.textContent = String(e);
-    errorBox.hidden = false;
+    showError(String(e));
     return;
   }
-  errorBox.hidden = !snap.error;
-  errorBox.textContent = snap.error || "";
+  showError(snap.error);
+
+  if (!held("out")) out.state = snap.output;
+  else if (out.state) {
+    out.state.devices = snap.output.devices;
+    out.state.current = snap.output.current;
+  }
+  paintOutput();
+  if (!out.list.hidden) paintDevices();
 
   const seen = new Set();
   for (const app of snap.apps) {
     seen.add(app.key);
     let r = rows.get(app.key);
-    if (!r) {
-      r = makeRow(app);
-      rows.set(app.key, r);
-    }
-    if (dragging !== app.key) r.app = app;
-    paint(r);
-    list.append(r.li); // hält die Reihenfolge aus Rust
+    if (!r) rows.set(app.key, (r = makeRow(app)));
+    if (!held(app.key)) r.app = app;
+    else r.app.playing = app.playing;
+    paintRow(r);
+    list.append(r.el); // Reihenfolge wie von Rust geliefert
   }
   for (const [key, r] of rows) {
     if (!seen.has(key)) {
-      r.li.remove();
+      r.el.remove();
       rows.delete(key);
     }
   }
   empty.hidden = snap.apps.length > 0;
 }
 
+// ---------- Menü ----------
+const menu = document.getElementById("menu");
+document.getElementById("menuBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  menu.hidden = !menu.hidden;
+});
+document.addEventListener("click", (e) => {
+  if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
+});
+document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
+
+// ---------- Fensterhöhe an Inhalt anpassen ----------
+const root = document.getElementById("root");
+let lastHeight = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil(root.scrollHeight);
+  if (Math.abs(h - lastHeight) >= 1) {
+    lastHeight = h;
+    invoke("fit_window", { height: h }).catch(() => {});
+  }
+}).observe(root);
+
+// Escape schließt das Fenster-Menü bzw. die Geräteliste
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    menu.hidden = true;
+    out.list.hidden = true;
+    out.btn.classList.remove("active");
+  }
+});
+
 refresh();
-setInterval(() => { if (!document.hidden) refresh(); }, 1000);
+setInterval(refresh, 1000);
 window.addEventListener("focus", refresh);

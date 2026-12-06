@@ -96,7 +96,7 @@ impl AppTap {
         };
 
         // 2. Private Aggregate Device: echtes Ausgabegerät + Tap.
-        let agg_uid = NSUUID::new().UUIDString();
+        let agg_uid = NSString::from_str(&format!("{}{}", crate::system::OWN_UID_PREFIX, NSUUID::new().UUIDString()));
         let sub = dict(vec![(kAudioSubDeviceUIDKey, obj(NSString::from_str(&output_uid)))]);
         let tap = dict(vec![
             (kAudioSubTapUIDKey, obj(NSString::from_str(&tap_uuid))),

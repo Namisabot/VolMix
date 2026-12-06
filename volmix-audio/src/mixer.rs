@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::procs::{self, AppGroup};
 use crate::store::{Setting, Store};
+use crate::system::{self, OutputState};
 use crate::tap::AppTap;
 use crate::{ca, icon};
 
@@ -44,6 +45,12 @@ impl Mixer {
     /// Prozessliste neu einlesen und Taps an Einstellungen/Ausgabegerät anpassen.
     /// Etwa einmal pro Sekunde aufrufen.
     pub fn refresh(&mut self) {
+        // Eigener Autorelease-Pool, weil wir in einem Hintergrund-Thread laufen.
+        objc2::rc::autoreleasepool(|_| self.refresh_inner());
+    }
+
+    fn refresh_inner(&mut self) {
+        self.store.flush();
         let procs = procs::list_processes();
         self.groups = procs::group_by_app(&procs);
 
@@ -129,8 +136,41 @@ impl Mixer {
         self.store.set(key, s);
         let uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
         if let Some(g) = self.groups.iter().find(|g| g.key == key).cloned() {
-            self.reconcile(&g, &uid);
+            objc2::rc::autoreleasepool(|_| self.reconcile(&g, &uid));
         }
+    }
+}
+
+impl Mixer {
+    /// Zustand des Systembereichs (Ausgabegerät, Gesamtlautstärke).
+    pub fn output(&self) -> OutputState {
+        system::state()
+    }
+
+    pub fn set_output_device(&mut self, id: u32) {
+        match system::set_default_output(id) {
+            // Taps sofort auf das neue Gerät umbauen.
+            Ok(()) => self.refresh(),
+            Err(e) => self.last_error = Some(format!("Ausgabegerät: {e}")),
+        }
+    }
+
+    pub fn set_output_volume(&self, volume: f32) {
+        if let Ok(dev) = ca::default_output_device() {
+            system::set_volume(dev, volume);
+        }
+    }
+
+    pub fn set_output_muted(&self, muted: bool) {
+        if let Ok(dev) = ca::default_output_device() {
+            system::set_muted(dev, muted);
+        }
+    }
+
+    /// Vor dem Beenden: speichern und alle Umleitungen sauber entfernen.
+    pub fn shutdown(&mut self) {
+        self.store.flush();
+        self.taps.clear();
     }
 }
 

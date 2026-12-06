@@ -10,4 +10,4 @@ tauri-build = "2"
 [dependencies]
 volmix-audio = { path = "../volmix-audio" }
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
