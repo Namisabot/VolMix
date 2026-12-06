@@ -1,6 +1,10 @@
 // VolMix Oberfläche: holt jede Sekunde den Zustand aus Rust und schickt Änderungen zurück.
 const { invoke } = window.__TAURI__.core;
 
+// Zustand für die Glas-Flächen (siehe scheduleGlass weiter unten)
+let glassPending = false;
+let lastGlass = "";
+
 // ---------- Symbole (eigene, einfache SVGs) ----------
 const ICONS = {
   speaker0: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.2v13.6l-4.8-4.3H4z"/></svg>',
@@ -46,6 +50,7 @@ const errorBox = document.getElementById("error");
 function showError(msg) {
   errorBox.textContent = msg || "";
   errorBox.hidden = !msg;
+  scheduleGlass();
 }
 
 // ---------- Systembereich ----------
@@ -77,11 +82,31 @@ out.mute.addEventListener("click", () => {
   paintOutput();
   send("outmute", "set_output_muted", { muted: out.state.muted });
 });
+const moreBtn = document.getElementById("moreBtn");
+const moreList = document.getElementById("moreList");
+function closeDrawers() {
+  out.list.hidden = true;
+  moreList.hidden = true;
+  out.btn.classList.remove("active");
+  moreBtn.classList.remove("active");
+  scheduleGlass();
+}
 out.btn.addEventListener("click", () => {
-  out.list.hidden = !out.list.hidden;
-  out.btn.classList.toggle("active", !out.list.hidden);
-  if (!out.list.hidden) paintDevices();
+  const open = out.list.hidden;
+  closeDrawers();
+  out.list.hidden = !open;
+  out.btn.classList.toggle("active", open);
+  if (open) paintDevices();
+  scheduleGlass();
 });
+moreBtn.addEventListener("click", () => {
+  const open = moreList.hidden;
+  closeDrawers();
+  moreList.hidden = !open;
+  moreBtn.classList.toggle("active", open);
+  scheduleGlass();
+});
+document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
 
 function paintOutput() {
   const s = out.state;
@@ -106,13 +131,12 @@ function paintDevices() {
   out.list.replaceChildren(
     ...s.devices.map((d) => {
       const b = document.createElement("button");
-      b.className = "device" + (d.id === s.current ? " current" : "");
-      b.innerHTML = `<span class="dev-icon">${ICONS[d.kind] || ICONS.other}</span><span class="dev-name"></span>`;
-      b.querySelector(".dev-name").textContent = d.name;
+      b.className = "drawer-item" + (d.id === s.current ? " current" : "");
+      b.innerHTML = `<span class="item-icon">${ICONS[d.kind] || ICONS.other}</span><span class="item-name"></span>`;
+      b.querySelector(".item-name").textContent = d.name;
       b.addEventListener("click", async () => {
         s.current = d.id;
-        out.list.hidden = true;
-        out.btn.classList.remove("active");
+        closeDrawers();
         paintOutput();
         try { await invoke("set_output_device", { id: d.id }); } catch (e) { showError(String(e)); }
         refresh();
@@ -129,7 +153,7 @@ const rows = new Map(); // key -> Zeile
 
 function makeRow(app) {
   const el = document.createElement("div");
-  el.className = "tile app";
+  el.className = "tile glass app";
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
@@ -221,18 +245,35 @@ async function refresh() {
     }
   }
   empty.hidden = snap.apps.length > 0;
+  scheduleGlass();
 }
 
-// ---------- Menü ----------
-const menu = document.getElementById("menu");
-document.getElementById("menuBtn").addEventListener("click", (e) => {
-  e.stopPropagation();
-  menu.hidden = !menu.hidden;
-});
-document.addEventListener("click", (e) => {
-  if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
-});
-document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
+// ---------- Echte Glas-Flächen hinter die Bubbles legen ----------
+// Rust legt an genau diese Stellen je eine macOS-Glasfläche (Liquid Glass).
+function scheduleGlass() {
+  if (glassPending) return;
+  glassPending = true;
+  requestAnimationFrame(() => {
+    glassPending = false;
+    const rects = [...document.querySelectorAll(".glass")]
+      .filter((el) => el.offsetParent !== null)
+      .map((el) => {
+        const b = el.getBoundingClientRect();
+        const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+        return { x: b.left, y: b.top, w: b.width, h: b.height, r: Math.min(radius, b.height / 2) };
+      });
+    const key = JSON.stringify(rects);
+    if (key === lastGlass) return;
+    lastGlass = key;
+    invoke("set_glass", { rects })
+      .then((native) => document.body.classList.toggle("no-native-glass", !native))
+      .catch(() => document.body.classList.add("no-native-glass"));
+  });
+}
+{
+  document.getElementById("root").addEventListener("scroll", scheduleGlass, { passive: true });
+  window.addEventListener("resize", scheduleGlass);
+}
 
 // ---------- Fensterhöhe an Inhalt anpassen ----------
 const root = document.getElementById("root");
@@ -243,15 +284,12 @@ new ResizeObserver(() => {
     lastHeight = h;
     invoke("fit_window", { height: h }).catch(() => {});
   }
+  scheduleGlass();
 }).observe(root);
 
 // Escape schließt das Fenster-Menü bzw. die Geräteliste
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    menu.hidden = true;
-    out.list.hidden = true;
-    out.btn.classList.remove("active");
-  }
+  if (e.key === "Escape") closeDrawers();
 });
 
 refresh();

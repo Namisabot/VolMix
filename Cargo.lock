@@ -3647,8 +3647,11 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "volmix"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "tauri",
  "tauri-build",
@@ -3657,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "volmix-audio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "block2",

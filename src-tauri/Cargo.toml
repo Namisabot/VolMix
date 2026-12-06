@@ -1,6 +1,6 @@
 [package]
 name = "volmix"
-version = "0.2.0"
+version = "0.3.0"
 description = "Lautstärkemixer pro App für macOS"
 edition = "2021"
 
@@ -8,6 +8,9 @@ edition = "2021"
 tauri-build = "2"
 
 [dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSGlassEffectView", "NSView", "NSResponder", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
 volmix-audio = { path = "../volmix-audio" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }

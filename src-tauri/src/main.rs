@@ -1,5 +1,7 @@
 //! VolMix: Menüleisten-App mit Lautstärkeregler und Mute pro App.
 
+mod glass;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -76,6 +78,18 @@ async fn fit_window(window: WebviewWindow, height: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Legt echte Glas-Flächen hinter die Kacheln. Antwortet `false`, wenn es auf diesem
+/// Mac kein Liquid Glass gibt (dann zeichnet die Oberfläche einen eigenen Hintergrund).
+#[tauri::command]
+async fn set_glass(window: WebviewWindow, rects: Vec<glass::GlassRect>) -> Result<bool, String> {
+    if !glass::available() {
+        return Ok(false);
+    }
+    let w = window.clone();
+    window.run_on_main_thread(move || glass::apply(&w, &rects)).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.mixer.lock().unwrap().shutdown();
@@ -137,6 +151,7 @@ fn main() {
             set_output_muted,
             set_output_device,
             fit_window,
+            set_glass,
             quit
         ])
         .setup(|app| {

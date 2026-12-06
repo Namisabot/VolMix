@@ -1,37 +1,34 @@
-/* VolMix – Glas-Optik wie das macOS-Kontrollzentrum.
-   Den eigentlichen Glas-Effekt (Unschärfe des Hintergrunds) liefert macOS selbst
-   (Liquid Glass, siehe tauri.conf.json). Hier werden nur die "Kacheln" darauf gezeichnet. */
+/* VolMix – Glas-Bubbles wie im Kontrollzentrum von macOS Tahoe.
+   Das Fenster ist komplett durchsichtig. Hinter jeder Bubble (Klasse "glass") legt die
+   App eine echte macOS-Glasfläche (Liquid Glass). Hier wird nur der Inhalt gezeichnet. */
 
 :root {
   color-scheme: light dark;
   --text: #1d1d1f;
   --text-2: rgba(0, 0, 0, 0.55);
-  --tile: rgba(255, 255, 255, 0.38);
-  --tile-hover: rgba(255, 255, 255, 0.5);
-  --rim: rgba(255, 255, 255, 0.75);
-  --rim-top: rgba(255, 255, 255, 0.9);
-  --shadow: rgba(0, 0, 0, 0.08);
-  --fill: rgba(0, 0, 0, 0.78);
-  --track: rgba(0, 0, 0, 0.12);
-  --knob: #ffffff;
-  --round: rgba(255, 255, 255, 0.55);
-  --accent: #0a84ff;
+  --hover: rgba(255, 255, 255, 0.35);
+  --rim: rgba(255, 255, 255, 0.6);
+  --track: rgba(0, 0, 0, 0.14);
+  --round: rgba(255, 255, 255, 0.45);
+  /* sanftes Lavendel für Regler und Regler-Knopf */
+  --lav: #a993f0;
+  --lav-knob: #c9bbfb;
   --danger: #d70015;
+  /* Ersatz-Hintergrund, falls es kein Liquid Glass gibt (macOS vor 26) */
+  --fallback: rgba(246, 246, 248, 0.92);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --text: #ffffff;
-    --text-2: rgba(255, 255, 255, 0.6);
-    --tile: rgba(255, 255, 255, 0.07);
-    --tile-hover: rgba(255, 255, 255, 0.12);
-    --rim: rgba(255, 255, 255, 0.26);
-    --rim-top: rgba(255, 255, 255, 0.34);
-    --shadow: rgba(0, 0, 0, 0.22);
-    --fill: rgba(255, 255, 255, 0.95);
-    --track: rgba(255, 255, 255, 0.2);
-    --knob: #ffffff;
+    --text-2: rgba(255, 255, 255, 0.62);
+    --hover: rgba(255, 255, 255, 0.1);
+    --rim: rgba(255, 255, 255, 0.22);
+    --track: rgba(255, 255, 255, 0.22);
     --round: rgba(255, 255, 255, 0.14);
+    --lav: #c4b5fd;
+    --lav-knob: #ddd3ff;
     --danger: #ff6961;
+    --fallback: rgba(40, 40, 44, 0.92);
   }
 }
 
@@ -53,56 +50,50 @@ svg { width: 100%; height: 100%; fill: currentColor; }
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 10px;
   max-height: 680px;
   overflow-y: auto;
   scrollbar-width: none;
 }
 #root::-webkit-scrollbar { display: none; }
 
-/* Kopfzeile */
-.top { display: flex; align-items: center; padding: 2px 4px 0 6px; position: relative; }
-.title { font-size: 13px; font-weight: 600; flex: 1; letter-spacing: 0.01em; }
-
-/* Glas-Kachel */
+/* Bubble: der Glas-Hintergrund kommt von macOS, darum hier kein eigener Hintergrund. */
 .tile {
-  background: var(--tile);
-  border-radius: 22px;
+  border-radius: 24px;
   padding: 12px 14px;
-  box-shadow:
-    inset 0 0 0 0.5px var(--rim),
-    inset 0 1px 0 var(--rim-top),
-    0 6px 18px var(--shadow);
-  transition: background 0.15s ease;
+}
+/* Ohne Liquid Glass: eigener, fast deckender Hintergrund */
+body.no-native-glass .glass {
+  background: var(--fallback);
+  box-shadow: inset 0 0 0 0.5px var(--rim), 0 4px 14px rgba(0, 0, 0, 0.18);
 }
 
-.tile-head { display: flex; align-items: center; gap: 10px; }
+.tile-head { display: flex; align-items: center; gap: 8px; }
 .titles { flex: 1; min-width: 0; }
 .tile-title { font-weight: 700; font-size: 13px; }
 .tile-sub { color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 
-.section-label { font-weight: 700; font-size: 12px; color: var(--text-2); padding: 2px 8px 0; }
-
-/* Runde Glas-Knöpfe */
+/* Runde Knöpfe in der Bubble */
 .round {
-  width: 34px; height: 34px; border-radius: 50%;
+  width: 32px; height: 32px; border-radius: 50%;
   display: grid; place-items: center;
   background: var(--round);
-  box-shadow: inset 0 0 0 0.5px var(--rim), inset 0 1px 0 var(--rim-top);
   flex: none;
 }
-.round svg { width: 18px; height: 18px; }
-.round.small { width: 26px; height: 26px; }
-.round.small svg { width: 16px; height: 16px; }
-.round:hover { filter: brightness(1.15); }
-.round.active { background: var(--fill); color: #000; }
-@media (prefers-color-scheme: light) { .round.active { color: #fff; } }
+.round svg { width: 17px; height: 17px; }
+.round:hover { filter: brightness(1.2); }
+.round.active { background: var(--lav); color: #1d1d1f; }
 
-/* Regler im Stil des Kontrollzentrums */
+/* Regler */
 .slider-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.icon-btn { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px; opacity: 0.9; }
+/* Lautsprecher-Symbol bleibt immer weiß */
+.icon-btn {
+  width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 6px;
+  color: #ffffff;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.45));
+}
 .icon-btn svg { width: 18px; height: 18px; }
-.icon-btn:hover { opacity: 1; background: var(--track); }
+.icon-btn:hover { background: var(--hover); }
 .icon-btn:disabled { opacity: 0.35; cursor: default; background: none; }
 .pct { width: 42px; text-align: right; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
 
@@ -119,34 +110,34 @@ input[type="range"]:focus { outline: none; }
 input[type="range"]::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 3px;
-  background: linear-gradient(to right, var(--fill) var(--p), var(--track) var(--p));
+  background: linear-gradient(to right, var(--lav) var(--p), var(--track) var(--p));
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px; height: 16px; margin-top: -5px;
   border-radius: 50%;
-  background: var(--knob);
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 4px rgba(0, 0, 0, 0.3);
+  background: var(--lav-knob);
+  box-shadow: 0 0 0 0.5px rgba(80, 60, 160, 0.35), 0 1px 4px rgba(0, 0, 0, 0.3);
   transition: transform 0.12s ease;
 }
 input[type="range"]:hover::-webkit-slider-thumb,
 input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
 input[type="range"]:disabled { opacity: 0.4; }
 
-/* Geräteauswahl */
-.device-list { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--rim); display: flex; flex-direction: column; gap: 2px; }
-.device {
+/* Aufklappbereiche (Geräteauswahl, Mehr) */
+.drawer { margin-top: 10px; padding-top: 8px; border-top: 0.5px solid var(--rim); display: flex; flex-direction: column; gap: 2px; }
+.drawer-item {
   display: flex; align-items: center; gap: 10px;
-  padding: 6px 8px; border-radius: 10px; text-align: left; width: 100%;
+  padding: 6px 8px; border-radius: 12px; text-align: left; width: 100%;
 }
-.device:hover { background: var(--tile-hover); }
-.device .dev-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--round); flex: none; }
-.device .dev-icon svg { width: 15px; height: 15px; }
-.device.current .dev-icon { background: var(--accent); color: #fff; }
-.device .dev-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer-item:hover { background: var(--hover); }
+.drawer-item .item-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--round); flex: none; }
+.drawer-item .item-icon svg { width: 15px; height: 15px; }
+.drawer-item.current .item-icon { background: var(--lav); color: #1d1d1f; }
+.drawer-item .item-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* App-Kacheln */
-.app-list { display: flex; flex-direction: column; gap: 8px; }
+/* App-Bubbles */
+.app-list { display: flex; flex-direction: column; gap: 10px; }
 .app { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px 12px; }
 .app-icon { width: 34px; height: 34px; flex: none; border-radius: 8px; }
 .app-icon.placeholder { background: var(--round); }
@@ -160,10 +151,3 @@ input[type="range"]:disabled { opacity: 0.4; }
 
 .empty { color: var(--text-2); text-align: center; padding: 22px 16px; line-height: 1.5; }
 .error { color: var(--danger); font-size: 12px; }
-
-/* Menü "⋯" */
-.menu { position: absolute; right: 0; top: 32px; z-index: 10; padding: 6px; border-radius: 14px; min-width: 170px; }
-.menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; }
-.menu button:hover { background: var(--tile-hover); }
-.menu { -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); background: rgba(250, 250, 250, 0.9); }
-@media (prefers-color-scheme: dark) { .menu { background: rgba(45, 45, 48, 0.9); } }

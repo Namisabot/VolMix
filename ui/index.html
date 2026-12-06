@@ -6,38 +6,37 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- Das Fenster selbst ist unsichtbar. Sichtbar sind nur die Glas-Bubbles (Klasse "glass"). -->
   <main id="root">
-    <header class="top">
-      <span class="title">VolMix</span>
-      <button id="menuBtn" class="round small" title="Mehr" aria-label="Mehr">
-        <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
-      </button>
-      <div id="menu" class="menu tile" hidden>
-        <button id="quitBtn">VolMix beenden</button>
-      </div>
-    </header>
-
     <!-- Systembereich: Ausgabegerät und Gesamtlautstärke -->
-    <section class="tile" id="outputTile">
+    <section class="tile glass" id="outputTile">
       <div class="tile-head">
         <div class="titles">
           <div class="tile-title">Ton</div>
           <div class="tile-sub" id="deviceName">–</div>
         </div>
         <button id="deviceBtn" class="round" title="Ausgabegerät wählen" aria-label="Ausgabegerät wählen"></button>
+        <button id="moreBtn" class="round" title="Mehr" aria-label="Mehr">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
+        </button>
       </div>
       <div class="slider-row">
         <button id="outMute" class="icon-btn" title="Stumm schalten" aria-label="Stumm schalten"></button>
         <input id="outSlider" type="range" min="0" max="100" step="1" aria-label="Gesamtlautstärke" />
         <span id="outPct" class="pct">–</span>
       </div>
-      <div id="deviceList" class="device-list" hidden></div>
+      <div id="deviceList" class="drawer" hidden></div>
+      <div id="moreList" class="drawer" hidden>
+        <button id="quitBtn" class="drawer-item">
+          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+          <span class="item-name">VolMix beenden</span>
+        </button>
+      </div>
     </section>
 
-    <div class="section-label">Apps</div>
     <section id="apps" class="app-list"></section>
-    <div id="empty" class="tile empty" hidden>Gerade spielt keine App Ton ab.<br />Starte z.&nbsp;B. Musik oder ein Video.</div>
-    <div id="error" class="tile error" hidden></div>
+    <div id="empty" class="tile glass empty" hidden>Gerade spielt keine App Ton ab.<br />Starte z.&nbsp;B. Musik oder ein Video.</div>
+    <div id="error" class="tile glass error" hidden></div>
   </main>
   <script src="main.js"></script>
 </body>
