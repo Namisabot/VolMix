@@ -97,14 +97,17 @@ out.mute.addEventListener("click", () => {
   send("outmute", "set_output_muted", { muted: out.state.muted });
 });
 const moreBtn = document.getElementById("moreBtn");
+// Einstellungen: eigene Bubble links neben „Ton“
+const side = document.getElementById("side");
 const moreList = document.getElementById("moreList");
 function closeDrawers() {
   out.list.hidden = true;
-  moreList.hidden = true;
+  side.hidden = true;
   showWheel(false);
   out.btn.classList.remove("active");
   moreBtn.classList.remove("active");
-  scheduleGlass();
+  moreBtn.setAttribute("aria-expanded", "false");
+  fitWindow(false);
 }
 out.btn.addEventListener("click", () => {
   const open = out.list.hidden;
@@ -115,12 +118,13 @@ out.btn.addEventListener("click", () => {
   scheduleGlass();
 });
 moreBtn.addEventListener("click", () => {
-  const open = moreList.hidden;
+  const open = side.hidden;
   closeDrawers();
-  moreList.hidden = !open;
+  side.hidden = !open;
   moreBtn.classList.toggle("active", open);
+  moreBtn.setAttribute("aria-expanded", String(open));
   if (open) loadLogin();
-  scheduleGlass();
+  fitWindow(false);
 });
 document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
 
@@ -168,10 +172,11 @@ if (window.__TAURI__.app) {
     .catch(() => {});
 }
 
-// ---------- Darstellung: Größe, Abstand, Farbe, App-Liste ein- und ausklappen ----------
+// ---------- Darstellung: Größe, Abstand, Farbe, Bubbles, App-Liste ein- und ausklappen ----------
 // Rust speichert alles in view.json und wendet die Größe an (wie Zoomen im Browser).
 const LAVENDER = "#a993f0";
-const view = { scale: 1, gap: 10, expanded: false, accent: null };
+const view = { scale: 1, gap: 10, expanded: false, accent: null, bubbles: true };
+const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
 const scaleSlider = document.getElementById("scaleSlider");
 const scaleVal = document.getElementById("scaleVal");
@@ -231,6 +236,9 @@ function applyAccent() {
 function applyView() {
   document.documentElement.style.setProperty("--gap", view.gap + "px");
   document.body.classList.toggle("collapsed", !view.expanded);
+  document.body.classList.toggle("bare", !view.bubbles);
+  bubblesBtn.classList.toggle("on", view.bubbles);
+  bubblesBtn.setAttribute("aria-checked", String(view.bubbles));
   appsToggle.setAttribute("aria-expanded", String(view.expanded));
   const label = view.expanded ? "Apps verbergen" : "Apps zeigen";
   appsToggle.title = label;
@@ -239,7 +247,7 @@ function applyView() {
   setFill(scaleSlider, (scaleSlider.value - 70) / 50);
   scaleVal.textContent = scaleSlider.value + " %";
   gapSlider.value = view.gap;
-  setFill(gapSlider, view.gap / 24);
+  setFill(gapSlider, (view.gap - 4) / 20);
   gapVal.textContent = view.gap + " px";
   applyAccent();
   scheduleGlass();
@@ -249,7 +257,7 @@ function applyView() {
 // weil sich bei neuer Größe die Umrechnung in Punkte ändert.
 let viewChain = Promise.resolve();
 function saveView() {
-  const args = { ...view, height: Math.ceil(root.scrollHeight) };
+  const args = { ...view, ...contentSize() };
   viewChain = viewChain
     .then(() => invoke("set_view", args))
     .then((saved) => {
@@ -281,6 +289,11 @@ gapSlider.addEventListener("input", () => {
   applyView();
 });
 gapSlider.addEventListener("change", saveView);
+bubblesBtn.addEventListener("click", () => {
+  view.bubbles = !view.bubbles;
+  applyView();
+  saveView();
+});
 
 // Farbkreis: Farbton rundherum, nach außen kräftiger
 function drawWheel() {
@@ -505,7 +518,7 @@ async function setHidden(key, hidden) {
 
 function makeRow(app) {
   const el = document.createElement("div");
-  el.className = "tile glass app";
+  el.className = "tile glass vol app";
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
@@ -663,8 +676,10 @@ function scheduleGlass() {
   glassPending = true;
   requestAnimationFrame(() => {
     glassPending = false;
+    // Bubbles aus: hinter den Lautstärke-Bubbles (Klasse "vol") kein Glas.
+    const bare = document.body.classList.contains("bare");
     const rects = [...document.querySelectorAll(".glass")]
-      .filter((el) => el.offsetParent !== null)
+      .filter((el) => el.offsetParent !== null && !(bare && el.classList.contains("vol")))
       .map((el) => {
         const b = el.getBoundingClientRect();
         const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
@@ -684,16 +699,38 @@ function scheduleGlass() {
 }
 
 // ---------- Fenstergröße an Inhalt anpassen ----------
-let lastHeight = 0;
+// Höhe: die höhere der beiden Spalten. Breite: „Ton“ plus Einstellungen, wenn offen.
+// Rust antwortet, wie hoch der Inhalt auf dem Bildschirm höchstens sein darf; darüber scrollt er.
+function contentSize() {
+  const open = !side.hidden;
+  const settings = open ? moreList.scrollHeight + 20 : 0;
+  return {
+    height: Math.ceil(Math.max(root.scrollHeight, settings)),
+    side: open ? Math.ceil(side.offsetWidth) : 0,
+  };
+}
+let lastSize = "";
+let room = 0;
 function fitWindow(force) {
-  const h = Math.ceil(root.scrollHeight);
-  if (force || Math.abs(h - lastHeight) >= 1) {
-    lastHeight = h;
-    invoke("fit_window", { height: h }).catch(() => {});
+  const size = contentSize();
+  const key = size.height + "/" + size.side;
+  if (force || key !== lastSize) {
+    lastSize = key;
+    invoke("fit_window", size)
+      .then((max) => {
+        if (typeof max === "number" && max !== room) {
+          room = max;
+          document.documentElement.style.setProperty("--max-h", max + "px");
+        }
+      })
+      .catch(() => {});
   }
   scheduleGlass();
 }
-new ResizeObserver(() => fitWindow(false)).observe(root);
+{
+  const ro = new ResizeObserver(() => fitWindow(false));
+  for (const el of [root, side, moreList]) ro.observe(el);
+}
 
 // Escape schließt das Fenster-Menü bzw. die Geräteliste
 document.addEventListener("keydown", (e) => {
@@ -709,7 +746,10 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) reorder = true;
   else refresh();
 });
-window.addEventListener("focus", refresh);
+window.addEventListener("focus", () => {
+  refresh();
+  fitWindow(true); // vielleicht auf einem anderen Bildschirm geöffnet
+});
 window.addEventListener("blur", () => {
   reorder = true;
   closeDrawers();

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{ActivationPolicy, AppHandle, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
+use tauri::{ActivationPolicy, AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState};
 
 struct AppState {
@@ -23,6 +23,8 @@ struct AppState {
     last_hidden: Mutex<Instant>,
     /// Größe, Abstand, App-Liste ein- oder ausgeklappt
     view: Mutex<view::ViewPrefs>,
+    /// Wo das Fenster hingehört und was es zuletzt brauchte
+    layout: Mutex<view::Layout>,
 }
 
 #[derive(Serialize)]
@@ -157,16 +159,29 @@ async fn set_output_device(state: State<'_, AppState>, id: u32) -> Result<(), St
     Ok(())
 }
 
-/// Passt die Fenstergröße an den Inhalt an (Höhe in CSS-Pixeln); die Oberkante bleibt,
-/// wo sie ist.
+/// Passt das Fenster an den Inhalt an: `height` ist die Höhe, `side` die Breite der
+/// Einstellungs-Bubble links (0, wenn zu), beides in CSS-Pixeln. Antwortet, wie hoch der
+/// Inhalt höchstens sein darf, damit er auf den Bildschirm passt (der Rest scrollt).
 #[tauri::command]
-async fn fit_window(window: WebviewWindow, state: State<'_, AppState>, height: f64) -> Result<(), String> {
+async fn fit_window(window: WebviewWindow, state: State<'_, AppState>, height: f64, side: f64) -> Result<f64, String> {
     let prefs = *lock_view(&state);
-    view::fit(&window, &prefs, height)
+    let layout = remember_layout(&state, height, side);
+    Ok(view::fit(&window, &prefs, &layout))
 }
 
 fn lock_view(state: &AppState) -> MutexGuard<'_, view::ViewPrefs> {
     state.view.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn lock_layout(state: &AppState) -> MutexGuard<'_, view::Layout> {
+    state.layout.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn remember_layout(state: &AppState, height: f64, side: f64) -> view::Layout {
+    let mut layout = lock_layout(state);
+    layout.height = height;
+    layout.side = side;
+    *layout
 }
 
 /// Gespeicherte Darstellung holen und die Größe anwenden.
@@ -177,9 +192,10 @@ async fn load_view(window: WebviewWindow, state: State<'_, AppState>) -> Result<
     Ok(prefs)
 }
 
-/// Darstellung ändern und speichern (`accent`: „#rrggbb“ oder nichts für Lavendel). `height` ist die aktuelle Höhe des Inhalts
-/// (CSS-Pixel), damit das Fenster bei neuer Größe gleich passt.
+/// Darstellung ändern und speichern (`accent`: „#rrggbb“ oder nichts für Lavendel).
+/// `height` und `side` wie bei `fit_window`, damit das Fenster bei neuer Größe gleich passt.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn set_view(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -187,14 +203,17 @@ async fn set_view(
     gap: f64,
     expanded: bool,
     accent: Option<String>,
+    bubbles: bool,
     height: f64,
+    side: f64,
 ) -> Result<view::ViewPrefs, String> {
     let accent = accent.as_deref().and_then(view::Rgb::parse);
-    let prefs = view::ViewPrefs { scale, gap, expanded, accent }.sanitized();
+    let prefs = view::ViewPrefs { scale, gap, expanded, accent, bubbles }.sanitized();
     let old = std::mem::replace(&mut *lock_view(&state), prefs);
     if prefs.scale != old.scale {
         // Erst das Fenster anpassen, dann zoomen: so springt der Inhalt nicht.
-        view::fit(&window, &prefs, height)?;
+        let layout = remember_layout(&state, height, side);
+        view::fit(&window, &prefs, &layout);
         view::apply_zoom(&window, &prefs)?;
     }
     if prefs != old {
@@ -260,26 +279,14 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
     if state.last_hidden.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < Duration::from_millis(250) {
         return;
     }
-    // Fenster mittig unter dem Menüleisten-Symbol platzieren, aber nicht über den Bildschirmrand hinaus.
-    let scale = w.scale_factor().unwrap_or(2.0);
-    let pos = icon_rect.position.to_physical::<f64>(scale);
-    let size = icon_rect.size.to_physical::<f64>(scale);
-    let win = w.outer_size().unwrap_or_default();
-    let mut x = pos.x + size.width / 2.0 - win.width as f64 / 2.0;
-    let y = pos.y + size.height + 6.0 * scale;
-    if let Ok(monitors) = w.available_monitors() {
-        let screen = monitors.into_iter().find(|m| {
-            let (mp, ms) = (m.position(), m.size());
-            pos.x >= mp.x as f64 && pos.x < mp.x as f64 + ms.width as f64
-        });
-        if let Some(m) = screen {
-            let margin = 8.0 * scale;
-            let right = m.position().x as f64 + m.size().width as f64 - margin;
-            let left = m.position().x as f64 + margin;
-            x = x.min(right - win.width as f64).max(left);
-        }
-    }
-    let _ = w.set_position(PhysicalPosition::new(x, y));
+    // Fenster mittig unter dem Menüleisten-Symbol platzieren, ganz auf dem Bildschirm.
+    let layout = {
+        let mut layout = lock_layout(&state);
+        layout.anchor = Some(view::anchor(&w, icon_rect));
+        *layout
+    };
+    let prefs = *lock_view(&state);
+    view::fit(&w, &prefs, &layout);
     let _ = w.show();
     let _ = w.set_focus();
 }
@@ -334,6 +341,7 @@ fn main() {
             mixer,
             last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
             view: Mutex::new(view::load()),
+            layout: Mutex::new(view::Layout::default()),
         })
         .invoke_handler(tauri::generate_handler![
             get_state,

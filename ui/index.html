@@ -6,7 +6,86 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body class="collapsed">
-  <!-- Das Fenster selbst ist unsichtbar. Sichtbar sind nur die Glas-Bubbles (Klasse "glass"). -->
+  <!-- Das Fenster selbst ist unsichtbar. Sichtbar sind nur die Glas-Bubbles (Klasse "glass").
+       Alles hängt am rechten Rand: Die Einstellungen kommen links dazu, „Ton“ bleibt stehen. -->
+  <!-- Einstellungen (über ⋯): eigene Bubble links neben „Ton“ -->
+  <aside id="side" hidden>
+    <section id="moreList" class="tile glass settings">
+      <div id="hiddenSection" class="drawer-section" hidden>
+        <div class="drawer-label">Ausgeblendete Apps</div>
+        <div id="hiddenList"></div>
+      </div>
+      <div id="viewSection" class="drawer-section">
+        <div class="drawer-label">Darstellung</div>
+        <div class="mini-row">
+          <span class="mini-name">Größe</span>
+          <input id="scaleSlider" type="range" min="70" max="120" step="5" aria-label="Größe der Bubbles" />
+          <span id="scaleVal" class="pct">100 %</span>
+        </div>
+        <div class="mini-row">
+          <span class="mini-name">Abstand</span>
+          <input id="gapSlider" type="range" min="4" max="24" step="1" aria-label="Abstand zwischen den Bubbles" />
+          <span id="gapVal" class="pct">10 px</span>
+        </div>
+        <div class="mini-row">
+          <span class="mini-name">Farbe</span>
+          <button id="colorBtn" class="color-pick" title="Farbe der Regler wählen" aria-expanded="false">
+            <span class="swatch"></span>
+            <span>Farbe wählen…</span>
+            <span class="updown"><svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </button>
+        </div>
+        <div id="colorPanel" class="color-panel" hidden>
+          <div class="wheel-wrap">
+            <canvas id="wheel" width="240" height="240" aria-label="Farbkreis"></canvas>
+            <div id="wheelDot" class="wheel-dot"></div>
+          </div>
+          <div class="color-actions">
+            <button id="colorReset" class="mini-btn" title="Zurück zu Lavendel">Standard</button>
+            <button id="colorOk" class="mini-btn ok">OK</button>
+          </div>
+        </div>
+        <div class="mini-row">
+          <span class="mini-name">Bubbles</span>
+          <button id="bubblesBtn" class="mini-switch" role="switch" aria-checked="true" aria-label="Hintergrund der Lautstärke-Bubbles">
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+      <div id="updateSection" class="drawer-section">
+        <div class="drawer-label">Aktualisierung</div>
+        <button id="autoUpdBtn" class="drawer-item" role="switch" aria-checked="false">
+          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="item-name">Automatisch aktualisieren</span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <button id="installNowBtn" class="drawer-item sub" role="switch" aria-checked="false" hidden>
+          <span class="item-name">Sofort installieren<span class="item-hint">Aus: erst laden, dann fragen</span></span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <button id="snapshotsBtn" class="drawer-item" role="switch" aria-checked="false">
+          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.6 17.3a2 2 0 0 0 1.7 3.2h9.4a2 2 0 0 0 1.7-3.2l-4.9-8.6V3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+          <span class="item-name">Auch Testversionen</span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
+        <div class="update-row">
+          <span id="updText" class="update-text"></span>
+          <button id="updBtn" class="mini-btn">Jetzt suchen</button>
+        </div>
+      </div>
+      <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
+        <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="item-name">Beim Anmelden starten<span id="loginHint" class="item-hint" hidden></span></span>
+        <span class="switch" aria-hidden="true"></span>
+      </button>
+      <button id="quitBtn" class="drawer-item">
+        <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+        <span class="item-name">VolMix beenden</span>
+      </button>
+      <div id="version" class="drawer-foot"></div>
+    </section>
+  </aside>
+
   <main id="root">
     <!-- Hinweis: ein Update ist geladen und wartet aufs Installieren -->
     <div id="updBanner" class="tile glass banner" hidden>
@@ -16,14 +95,14 @@
     </div>
 
     <!-- Systembereich: Ausgabegerät und Gesamtlautstärke -->
-    <section class="tile glass" id="outputTile">
+    <section class="tile glass vol" id="outputTile">
       <div class="tile-head">
         <div class="titles">
           <div class="tile-title">Ton</div>
           <div class="tile-sub" id="deviceName">–</div>
         </div>
         <button id="deviceBtn" class="round" title="Ausgabegerät wählen" aria-label="Ausgabegerät wählen"></button>
-        <button id="moreBtn" class="round" title="Mehr" aria-label="Mehr">
+        <button id="moreBtn" class="round" title="Einstellungen" aria-label="Einstellungen" aria-expanded="false">
           <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
         </button>
       </div>
@@ -33,74 +112,6 @@
         <span id="outPct" class="pct">–</span>
       </div>
       <div id="deviceList" class="drawer" hidden></div>
-      <div id="moreList" class="drawer" hidden>
-        <div id="hiddenSection" class="drawer-section" hidden>
-          <div class="drawer-label">Ausgeblendete Apps</div>
-          <div id="hiddenList"></div>
-        </div>
-        <div id="viewSection" class="drawer-section">
-          <div class="drawer-label">Darstellung</div>
-          <div class="mini-row">
-            <span class="mini-name">Größe</span>
-            <input id="scaleSlider" type="range" min="70" max="120" step="5" aria-label="Größe der Bubbles" />
-            <span id="scaleVal" class="pct">100 %</span>
-          </div>
-          <div class="mini-row">
-            <span class="mini-name">Abstand</span>
-            <input id="gapSlider" type="range" min="0" max="24" step="1" aria-label="Abstand zwischen den Bubbles" />
-            <span id="gapVal" class="pct">10 px</span>
-          </div>
-          <div class="mini-row">
-            <span class="mini-name">Farbe</span>
-            <button id="colorBtn" class="color-pick" title="Farbe der Regler wählen" aria-expanded="false">
-              <span class="swatch"></span>
-              <span>Farbe wählen…</span>
-              <span class="updown"><svg viewBox="0 0 24 24"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            </button>
-          </div>
-          <div id="colorPanel" class="color-panel" hidden>
-            <div class="wheel-wrap">
-              <canvas id="wheel" width="240" height="240" aria-label="Farbkreis"></canvas>
-              <div id="wheelDot" class="wheel-dot"></div>
-            </div>
-            <div class="color-actions">
-              <button id="colorReset" class="mini-btn" title="Zurück zu Lavendel">Standard</button>
-              <button id="colorOk" class="mini-btn ok">OK</button>
-            </div>
-          </div>
-        </div>
-        <div id="updateSection" class="drawer-section">
-          <div class="drawer-label">Aktualisierung</div>
-          <button id="autoUpdBtn" class="drawer-item" role="switch" aria-checked="false">
-            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span class="item-name">Automatisch aktualisieren</span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <button id="installNowBtn" class="drawer-item sub" role="switch" aria-checked="false" hidden>
-            <span class="item-name">Sofort installieren<span class="item-hint">Aus: erst laden, dann fragen</span></span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <button id="snapshotsBtn" class="drawer-item" role="switch" aria-checked="false">
-            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.6 17.3a2 2 0 0 0 1.7 3.2h9.4a2 2 0 0 0 1.7-3.2l-4.9-8.6V3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
-            <span class="item-name">Auch Testversionen</span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <div class="update-row">
-            <span id="updText" class="update-text"></span>
-            <button id="updBtn" class="mini-btn">Jetzt suchen</button>
-          </div>
-        </div>
-        <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
-          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          <span class="item-name">Beim Anmelden starten<span id="loginHint" class="item-hint" hidden></span></span>
-          <span class="switch" aria-hidden="true"></span>
-        </button>
-        <button id="quitBtn" class="drawer-item">
-          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
-          <span class="item-name">VolMix beenden</span>
-        </button>
-        <div id="version" class="drawer-foot"></div>
-      </div>
       <!-- Kleiner Pfeil unten in der Bubble: klappt die App-Liste ein und aus -->
       <button id="appsToggle" class="toggle" aria-expanded="false" title="Apps zeigen" aria-label="Apps zeigen">
         <svg viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -108,7 +119,7 @@
     </section>
 
     <section id="apps" class="app-list"></section>
-    <div id="empty" class="tile glass empty" hidden>Keine geöffneten Apps gefunden.</div>
+    <div id="empty" class="tile glass vol empty" hidden>Keine geöffneten Apps gefunden.</div>
     <div id="error" class="tile glass error" hidden></div>
   </main>
   <script src="main.js"></script>

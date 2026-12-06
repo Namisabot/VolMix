@@ -1,5 +1,6 @@
 //! Darstellung der Oberfläche (in `view.json`): Größe der Bubbles, Abstand dazwischen,
-//! Farbe der Regler und ob die App-Liste ausgeklappt ist.
+//! Farbe der Regler, ob die Bubbles einen Hintergrund haben und ob die App-Liste
+//! ausgeklappt ist. Dazu die Regeln, wo das Fenster auf dem Bildschirm hinkommt.
 
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -9,16 +10,20 @@ pub const MIN_SCALE: f64 = 0.7;
 pub const MAX_SCALE: f64 = 1.2;
 /// Größe wird in Schritten von 5 % gespeichert (20 Schritte pro 100 %).
 const SCALE_STEPS: f64 = 20.0;
-/// Abstand zwischen den Bubbles in Punkten.
-pub const MIN_GAP: f64 = 0.0;
+/// Abstand zwischen den Bubbles in Punkten. Unter 4 laufen die Glasränder ineinander.
+pub const MIN_GAP: f64 = 4.0;
 pub const MAX_GAP: f64 = 24.0;
 pub const DEFAULT_GAP: f64 = 10.0;
 
-/// Breite des Fensters bei 100 % (Punkte). Die Höhe passt sich dem Inhalt an.
+/// Breite der Ton-Spalte bei 100 % (Punkte). Die Höhe passt sich dem Inhalt an.
 pub const WIDTH: f64 = 360.0;
-/// Höchste und niedrigste Fensterhöhe bei 100 % (Punkte).
+/// Höchste und niedrigste Höhe des Inhalts bei 100 % (Punkte).
 pub const MAX_HEIGHT: f64 = 680.0;
 pub const MIN_HEIGHT: f64 = 60.0;
+/// Breiteste Einstellungs-Bubble links daneben bei 100 % (Punkte).
+pub const MAX_SIDE: f64 = 400.0;
+/// So viel Platz bleibt mindestens zum Bildschirmrand (Punkte).
+pub const MARGIN: f64 = 8.0;
 
 /// Eine Farbe, gespeichert als „#rrggbb“.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,12 +61,48 @@ pub struct ViewPrefs {
     pub expanded: bool,
     /// Eigene Farbe der Regler. Ohne: Lavendel (Standard).
     pub accent: Option<Rgb>,
+    /// Glas-Hintergrund hinter den Lautstärke-Bubbles? Aus: nur Regler, Symbole und Text.
+    pub bubbles: bool,
 }
 
 impl Default for ViewPrefs {
     fn default() -> Self {
-        Self { scale: 1.0, gap: DEFAULT_GAP, expanded: false, accent: None }
+        Self { scale: 1.0, gap: DEFAULT_GAP, expanded: false, accent: None, bubbles: true }
     }
+}
+
+/// Freier Platz auf einem Bildschirm, ohne Menüleiste und Dock (Punkte, von oben links).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Wo das Fenster hingehört: mittig unter dem Menüleisten-Symbol.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// Mitte des Symbols (waagerecht)
+    pub x: f64,
+    /// Oberkante des Fensters
+    pub y: f64,
+    /// Bildschirm mit dem Symbol, falls bekannt
+    pub area: Option<Area>,
+}
+
+/// Lage und Größe des Fensters in Punkten (von oben links).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Unsinnige Zahlen durch `default` ersetzen und in die Grenzen bringen.
+fn clean(v: f64, default: f64, min: f64, max: f64) -> f64 {
+    if v.is_finite() { v.clamp(min, max) } else { default }
 }
 
 impl ViewPrefs {
@@ -83,11 +124,13 @@ impl ViewPrefs {
         let d = Self::default();
         let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(bytes) else { return d };
         let num = |k: &str, def: f64| map.get(k).and_then(Value::as_f64).unwrap_or(def);
+        let flag = |k: &str, def: bool| map.get(k).and_then(Value::as_bool).unwrap_or(def);
         Self {
             scale: num("scale", d.scale),
             gap: num("gap", d.gap),
-            expanded: map.get("expanded").and_then(Value::as_bool).unwrap_or(d.expanded),
+            expanded: flag("expanded", d.expanded),
             accent: map.get("accent").and_then(Value::as_str).and_then(Rgb::parse),
+            bubbles: flag("bubbles", d.bubbles),
         }
         .sanitized()
     }
@@ -96,17 +139,30 @@ impl ViewPrefs {
         serde_json::to_vec_pretty(self).unwrap_or_default()
     }
 
-    /// Fenstergröße in Punkten für einen Inhalt, der bei 100 % `content_height` hoch ist.
-    pub fn window_size(&self, content_height: f64) -> (f64, f64) {
-        let s = self.scale;
-        let h = if content_height.is_finite() { content_height } else { MAX_HEIGHT };
-        ((WIDTH * s).round(), (h * s).clamp(MIN_HEIGHT * s, MAX_HEIGHT * s).round())
+    /// So hoch darf der Inhalt bei 100 % höchstens sein, damit das Fenster unter
+    /// `anchor` auf den Bildschirm passt (und nie höher als `MAX_HEIGHT`).
+    pub fn room(&self, anchor: Option<&Anchor>) -> f64 {
+        let Some((a, area)) = anchor.and_then(|a| Some((a, a.area?))) else { return MAX_HEIGHT };
+        let free = ((area.y + area.h - MARGIN - a.y) / self.scale).floor();
+        clean(free, MAX_HEIGHT, MIN_HEIGHT, MAX_HEIGHT)
     }
-}
 
-/// Neue linke Kante, damit das Fenster beim Ändern der Breite mittig bleibt.
-pub fn keep_centered(x: f64, old_width: f64, new_width: f64) -> f64 {
-    x + (old_width - new_width) / 2.0
+    /// Fenster für einen Inhalt, der bei 100 % `height` hoch ist. `side` ist die Breite der
+    /// Einstellungs-Bubble links daneben (0, wenn sie zu ist). Die Ton-Spalte steht mittig
+    /// unter dem Symbol, die Einstellungen wachsen nach links, und alles bleibt auf dem
+    /// Bildschirm. Ist er zu schmal, bleibt der linke Rand sichtbar.
+    pub fn place(&self, anchor: &Anchor, height: f64, side: f64) -> Frame {
+        let s = self.scale;
+        let mixer = (WIDTH * s).round();
+        let side = (clean(side, 0.0, 0.0, MAX_SIDE) * s).round();
+        let room = self.room(Some(anchor));
+        let h = (clean(height, room, MIN_HEIGHT, room) * s).round();
+        let mut left = anchor.x - mixer / 2.0;
+        if let Some(a) = anchor.area {
+            left = left.min(a.x + a.w - MARGIN - mixer).max(a.x + MARGIN + side);
+        }
+        Frame { x: (left - side).round(), y: anchor.y.round(), w: mixer + side, h }
+    }
 }
 
 #[cfg(test)]
@@ -116,7 +172,7 @@ mod tests {
     #[test]
     fn defaults() {
         let d = ViewPrefs::default();
-        assert_eq!(d, ViewPrefs { scale: 1.0, gap: 10.0, expanded: false, accent: None });
+        assert_eq!(d, ViewPrefs { scale: 1.0, gap: 10.0, expanded: false, accent: None, bubbles: true });
         assert_eq!(ViewPrefs::parse(b""), d);
         assert_eq!(ViewPrefs::parse(b"kaputt"), d);
         assert_eq!(ViewPrefs::parse(b"[1, 2]"), d);
@@ -125,10 +181,10 @@ mod tests {
 
     #[test]
     fn each_value_on_its_own() {
-        let p = ViewPrefs::parse(br##"{"scale": "gross", "gap": 4, "expanded": true, "accent": "#FF8800"}"##);
-        assert_eq!(p, ViewPrefs { scale: 1.0, gap: 4.0, expanded: true, accent: Some(Rgb(255, 136, 0)) });
-        let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "neu": 1}"#);
-        assert_eq!(p, ViewPrefs { scale: 0.85, gap: 10.0, expanded: false, accent: None });
+        let p = ViewPrefs::parse(br##"{"scale": "gross", "gap": 4, "expanded": true, "accent": "#FF8800", "bubbles": false}"##);
+        assert_eq!(p, ViewPrefs { scale: 1.0, gap: 4.0, expanded: true, accent: Some(Rgb(255, 136, 0)), bubbles: false });
+        let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "bubbles": 0, "neu": 1}"#);
+        assert_eq!(p, ViewPrefs { scale: 0.85, gap: 10.0, expanded: false, accent: None, bubbles: true });
     }
 
     #[test]
@@ -137,15 +193,17 @@ mod tests {
         assert_eq!((p.scale, p.gap), (MAX_SCALE, MIN_GAP));
         let p = ViewPrefs::parse(br#"{"scale": 0.1, "gap": 1e9}"#);
         assert_eq!((p.scale, p.gap), (MIN_SCALE, MAX_GAP));
-        let p = ViewPrefs { scale: 0.93, gap: 7.4, expanded: true, accent: None }.sanitized();
-        assert_eq!(p, ViewPrefs { scale: 0.95, gap: 7.0, expanded: true, accent: None });
+        let p = ViewPrefs { scale: 0.93, gap: 7.4, expanded: true, ..ViewPrefs::default() }.sanitized();
+        assert_eq!(p, ViewPrefs { scale: 0.95, gap: 7.0, expanded: true, ..ViewPrefs::default() });
+        // Unter 4 Punkten laufen die Glasränder ineinander.
+        assert_eq!(ViewPrefs { gap: 0.0, ..ViewPrefs::default() }.sanitized().gap, 4.0);
         let p = ViewPrefs { scale: f64::NAN, gap: f64::INFINITY, ..ViewPrefs::default() }.sanitized();
         assert_eq!(p, ViewPrefs::default());
     }
 
     #[test]
     fn save_and_load() {
-        let p = ViewPrefs { scale: 0.8, gap: 3.0, expanded: true, accent: Some(Rgb(1, 2, 254)) };
+        let p = ViewPrefs { scale: 0.8, gap: 5.0, expanded: true, accent: Some(Rgb(1, 2, 254)), bubbles: false };
         assert_eq!(ViewPrefs::parse(&p.to_json()), p);
         assert!(String::from_utf8(p.to_json()).unwrap().contains("\"#0102fe\""));
     }
@@ -161,16 +219,58 @@ mod tests {
     }
 
     #[test]
-    fn window_follows_size() {
+    fn window_under_the_icon() {
         let d = ViewPrefs::default();
-        assert_eq!(d.window_size(300.0), (360.0, 300.0));
-        assert_eq!(d.window_size(5000.0), (360.0, 680.0));
-        assert_eq!(d.window_size(10.0), (360.0, 60.0));
-        assert_eq!(d.window_size(f64::NAN), (360.0, 680.0));
-        let small = ViewPrefs { scale: 0.8, ..d };
-        assert_eq!(small.window_size(300.0), (288.0, 240.0));
-        assert_eq!(small.window_size(5000.0), (288.0, 544.0));
-        assert_eq!(keep_centered(100.0, 360.0, 288.0), 136.0);
-        assert_eq!(keep_centered(100.0, 288.0, 360.0), 64.0);
+        let screen = Area { x: 0.0, y: 37.0, w: 1470.0, h: 850.0 };
+        let icon = Anchor { x: 1000.0, y: 43.0, area: Some(screen) };
+        // Mittig unter dem Symbol, so hoch wie der Inhalt.
+        assert_eq!(d.place(&icon, 300.0, 0.0), Frame { x: 820.0, y: 43.0, w: 360.0, h: 300.0 });
+        // Einstellungen offen: das Fenster wächst nach links, die Ton-Spalte bleibt.
+        assert_eq!(d.place(&icon, 300.0, 310.0), Frame { x: 510.0, y: 43.0, w: 670.0, h: 300.0 });
+        // Symbol ganz rechts: Fenster rückt nach links, 8 Punkte Rand.
+        let right = Anchor { x: 1450.0, ..icon };
+        assert_eq!(d.place(&right, 300.0, 0.0).x, 1470.0 - 8.0 - 360.0);
+        // Bei 120 % auch.
+        let big = ViewPrefs { scale: 1.2, ..d };
+        let f = big.place(&right, 300.0, 0.0);
+        assert_eq!((f.x + f.w, f.w, f.h), (1462.0, 432.0, 360.0));
+        // Symbol ganz links und Einstellungen offen: alles rückt nach rechts.
+        let left = Anchor { x: 20.0, ..icon };
+        assert_eq!(d.place(&left, 300.0, 310.0), Frame { x: 8.0, y: 43.0, w: 670.0, h: 300.0 });
+        // Bildschirm zu schmal: der linke Rand bleibt sichtbar.
+        let tiny = Anchor { x: 100.0, y: 43.0, area: Some(Area { w: 500.0, ..screen }) };
+        assert_eq!(d.place(&tiny, 300.0, 310.0).x, 8.0);
+    }
+
+    #[test]
+    fn window_fits_on_the_screen() {
+        let d = ViewPrefs::default();
+        let screen = Area { x: 0.0, y: 37.0, w: 1470.0, h: 850.0 };
+        let icon = Anchor { x: 1000.0, y: 43.0, area: Some(screen) };
+        // Platz bis 8 Punkte über dem unteren Rand: 37 + 850 - 8 - 43 = 836.
+        assert_eq!(d.room(Some(&icon)), 680.0);
+        let big = ViewPrefs { scale: 1.2, ..d };
+        assert_eq!(big.room(Some(&icon)), 680.0);
+        let low = Anchor { area: Some(Area { h: 700.0, ..screen }), ..icon };
+        assert_eq!(d.room(Some(&low)), 680.0);
+        assert_eq!(big.room(Some(&low)), (686.0_f64 / 1.2).floor());
+        // Höher als der Platz wird das Fenster nie, die Liste scrollt dann.
+        let f = big.place(&low, 5000.0, 0.0);
+        assert!(f.y + f.h <= 37.0 + 700.0 - 8.0 + 0.5, "{f:?}");
+        assert_eq!(f.h, (571.0_f64 * 1.2).round());
+        // Ohne Bildschirm: nur die Obergrenze.
+        assert_eq!(d.room(None), MAX_HEIGHT);
+        let blind = Anchor { area: None, ..icon };
+        assert_eq!(big.place(&blind, 5000.0, 0.0).h, (680.0_f64 * 1.2).round());
+        // Winziger Bildschirm: wenigstens die kleinste Höhe.
+        let flat = Anchor { area: Some(Area { h: 10.0, ..screen }), ..icon };
+        assert_eq!(d.room(Some(&flat)), MIN_HEIGHT);
+        assert_eq!(d.place(&flat, 10.0, 0.0).h, MIN_HEIGHT);
+        // Unsinnige Zahlen.
+        assert_eq!(d.place(&icon, f64::NAN, f64::INFINITY), Frame { x: 820.0, y: 43.0, w: 360.0, h: 680.0 });
+        assert_eq!(d.place(&icon, -5.0, -5.0).w, 360.0);
+        assert_eq!(d.place(&icon, 300.0, 9999.0).w, 360.0 + MAX_SIDE);
+        let odd = Anchor { y: f64::NAN, ..icon };
+        assert_eq!(d.room(Some(&odd)), MAX_HEIGHT);
     }
 }

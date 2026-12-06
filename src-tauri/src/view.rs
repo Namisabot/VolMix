@@ -1,11 +1,15 @@
-//! Darstellung der Oberfläche (Größe, Abstand, Farbe, App-Liste ein- oder ausgeklappt).
-//! Die Regeln stehen in volmix-core, hier nur Laden, Speichern und Anwenden.
+//! Darstellung der Oberfläche (Größe, Abstand, Farbe, Bubbles, App-Liste ein- oder
+//! ausgeklappt) und wo das Fenster liegt. Die Regeln stehen in volmix-core, hier nur
+//! Laden, Speichern und Anwenden.
 
 use std::path::PathBuf;
 
-use tauri::{LogicalSize, PhysicalPosition, WebviewWindow};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSScreen, NSWindow};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use tauri::{LogicalSize, WebviewWindow};
+use volmix_core::view::{Anchor, Area, Frame};
 pub use volmix_core::view::{Rgb, ViewPrefs};
-use volmix_core::view::keep_centered;
 
 fn path() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("VolMix").join("view.json"))
@@ -23,17 +27,70 @@ pub fn save(prefs: &ViewPrefs) {
     let _ = std::fs::write(p, prefs.to_json());
 }
 
-/// Fenster auf die Größe für einen Inhalt bringen, der bei 100 % `content_height` hoch
-/// ist. Die Oberkante bleibt, wo sie ist, und das Fenster bleibt mittig.
-pub fn fit(window: &WebviewWindow, prefs: &ViewPrefs, content_height: f64) -> Result<(), String> {
-    let (w, h) = prefs.window_size(content_height);
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let old_width = window.outer_size().map_err(|e| e.to_string())?.width as f64;
-    let new_width = w * window.scale_factor().unwrap_or(2.0);
-    window.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
-    let x = keep_centered(pos.x as f64, old_width, new_width).round() as i32;
-    window.set_position(PhysicalPosition::new(x, pos.y)).map_err(|e| e.to_string())?;
-    Ok(())
+/// Was das Fenster zuletzt brauchte: wo das Menüleisten-Symbol ist, wie hoch der Inhalt
+/// ist und wie breit die Einstellungs-Bubble links daneben (CSS-Pixel bei 100 %).
+#[derive(Debug, Clone, Copy)]
+pub struct Layout {
+    pub anchor: Option<Anchor>,
+    pub height: f64,
+    pub side: f64,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { anchor: None, height: 420.0, side: 0.0 }
+    }
+}
+
+/// Wo das Fenster unter dem Menüleisten-Symbol hinkommt, und auf welchem Bildschirm.
+pub fn anchor(window: &WebviewWindow, icon: tauri::Rect) -> Anchor {
+    let fallback = window.scale_factor().unwrap_or(2.0);
+    let pos = icon.position.to_physical::<f64>(fallback);
+    let screen = window.available_monitors().ok().and_then(|ms| {
+        ms.into_iter().find(|m| {
+            let (mp, ms) = (m.position(), m.size());
+            (mp.x as f64..mp.x as f64 + ms.width as f64).contains(&pos.x)
+                && (mp.y as f64..mp.y as f64 + ms.height as f64).contains(&pos.y)
+        })
+    });
+    let sf = screen.as_ref().map_or(fallback, |m| m.scale_factor());
+    let pos = icon.position.to_logical::<f64>(sf);
+    let size = icon.size.to_logical::<f64>(sf);
+    let area = screen.map(|m| {
+        let a = m.work_area();
+        let (p, s) = (a.position.to_logical::<f64>(sf), a.size.to_logical::<f64>(sf));
+        Area { x: p.x, y: p.y, w: s.width, h: s.height }
+    });
+    Anchor { x: pos.x + size.width / 2.0, y: pos.y + size.height + 6.0, area }
+}
+
+/// Fenster an Inhalt und Bildschirm anpassen. Gibt zurück, wie hoch der Inhalt
+/// (CSS-Pixel) höchstens sein darf, damit alles auf den Bildschirm passt.
+pub fn fit(window: &WebviewWindow, prefs: &ViewPrefs, layout: &Layout) -> f64 {
+    match &layout.anchor {
+        Some(anchor) => set_frame(window, prefs.place(anchor, layout.height, layout.side)),
+        // Noch nie geöffnet: nur die Größe, die Lage kommt beim Öffnen.
+        None => {
+            let f = prefs.place(&Anchor { x: 0.0, y: 0.0, area: None }, layout.height, layout.side);
+            let _ = window.set_size(LogicalSize::new(f.w, f.h));
+        }
+    }
+    prefs.room(layout.anchor.as_ref())
+}
+
+/// Lage und Größe in einem Schritt setzen, damit nichts springt.
+fn set_frame(window: &WebviewWindow, f: Frame) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Ok(ptr) = w.ns_window() else { return };
+        let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        // macOS zählt von unten links des Hauptbildschirms (der mit der Menüleiste).
+        let Some(main) = NSScreen::screens(mtm).firstObject() else { return };
+        let top = main.frame().origin.y + main.frame().size.height;
+        let rect = NSRect::new(NSPoint::new(f.x, top - f.y - f.h), NSSize::new(f.w, f.h));
+        ns_window.setFrame_display(rect, true);
+    });
 }
 
 /// Größe auf die Oberfläche anwenden (wie Zoomen im Browser).

@@ -658,16 +658,56 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     // 3. Darstellung (view.json): immer in den Grenzen, und Speichern ändert nichts.
     check_view(ViewPrefs::parse(data))?;
     let accent = (r.bool()).then(|| view::Rgb(r.u8(), r.u8(), r.u8()));
-    let wild = ViewPrefs { scale: r.f32() as f64 * 4.0 - 1.0, gap: r.f32() as f64 * 60.0 - 10.0, expanded: r.bool(), accent };
+    let wild = ViewPrefs {
+        scale: r.f32() as f64 * 4.0 - 1.0,
+        gap: r.f32() as f64 * 60.0 - 10.0,
+        expanded: r.bool(),
+        accent,
+        bubbles: r.bool(),
+    };
     check_view(wild.sanitized())?;
     let text: String = (0..r.below(9)).map(|_| char::from(b"#0123456789abcdefABCDEFxyz "[r.below(27)])).collect();
-    let raw = serde_json::json!({ "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text });
+    let raw = serde_json::json!({
+        "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles
+    });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
     if let Some(c) = parsed.accent
         && view::Rgb::parse(&c.hex()) != Some(c)
     {
         return Err(format!("Farbe {text:?} nach Speichern verändert"));
+    }
+
+    // 4. Fensterlage: auf dem Bildschirm, wenn er groß genug ist.
+    // Bildschirm und Symbol wie von macOS (endliche Zahlen), Inhalt beliebig.
+    let num = |r: &mut ByteReader, max: f64| f64::from(u16::from_le_bytes([r.u8(), r.u8()])) / 65535.0 * max;
+    let area = view::Area { x: num(&mut r, 3000.0) - 1500.0, y: num(&mut r, 60.0), w: num(&mut r, 3000.0), h: num(&mut r, 2000.0) };
+    let anchor = view::Anchor { x: area.x + num(&mut r, area.w), y: area.y + num(&mut r, 40.0), area: Some(area) };
+    check_place(parsed, anchor, r.f32() as f64, r.f32() as f64)?;
+    check_place(parsed, anchor, num(&mut r, 1500.0) - 100.0, num(&mut r, 600.0) - 50.0)
+}
+
+fn check_place(p: ViewPrefs, a: view::Anchor, height: f64, side: f64) -> Result<(), String> {
+    let f = p.place(&a, height, side);
+    let room = p.room(Some(&a));
+    let area = a.area.unwrap_or(view::Area { x: f.x, y: f.y, w: f.w, h: f.h });
+    let fail = |what: &str| Err(format!("Fenster {what}: {f:?} für {p:?}, {a:?}, Höhe {height}, Seite {side}"));
+    if ![f.x, f.y, f.w, f.h].iter().all(|v| v.is_finite()) || f.w < view::WIDTH * p.scale - 1.0 || f.h <= 0.0 {
+        return fail("unsinnig");
+    }
+    if !(view::MIN_HEIGHT..=view::MAX_HEIGHT).contains(&room) || f.h > room * p.scale + 0.5 {
+        return fail("zu hoch");
+    }
+    let fits_wide = f.w + 2.0 * view::MARGIN <= area.w;
+    if fits_wide && (f.x < area.x + view::MARGIN - 0.5 || f.x + f.w > area.x + area.w - view::MARGIN + 0.5) {
+        return fail("seitlich nicht auf dem Bildschirm");
+    }
+    if !fits_wide && (f.x - (area.x + view::MARGIN)).abs() > 0.5 {
+        return fail("ohne sichtbaren linken Rand");
+    }
+    let fits_high = a.y + view::MIN_HEIGHT * p.scale + view::MARGIN <= area.y + area.h;
+    if fits_high && f.y + f.h > area.y + area.h - view::MARGIN + 1.0 {
+        return fail("unten nicht auf dem Bildschirm");
     }
     Ok(())
 }
@@ -679,9 +719,10 @@ fn check_view(p: ViewPrefs) -> Result<(), String> {
     if ViewPrefs::parse(&p.to_json()) != p {
         return Err(format!("Darstellung nach Speichern verändert: {p:?}"));
     }
-    let (w, h) = p.window_size(p.gap * 40.0);
-    if !(w > 0.0 && h > 0.0 && w <= view::WIDTH * view::MAX_SCALE && h <= view::MAX_HEIGHT * view::MAX_SCALE) {
-        return Err(format!("Fenstergröße {w}×{h} für {p:?}"));
+    let blind = view::Anchor { x: 0.0, y: 0.0, area: None };
+    let f = p.place(&blind, p.gap * 40.0, 0.0);
+    if !(f.w > 0.0 && f.h > 0.0 && f.w <= view::WIDTH * view::MAX_SCALE && f.h <= view::MAX_HEIGHT * view::MAX_SCALE) {
+        return Err(format!("Fenstergröße {}×{} für {p:?}", f.w, f.h));
     }
     Ok(())
 }

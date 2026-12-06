@@ -62,12 +62,14 @@ pub fn apply(window: &WebviewWindow, rects: &[GlassRect]) {
         while views.len() < rects.len() {
             let glass = NSGlassEffectView::initWithFrame(mtm.alloc(), NSRect::ZERO);
             glass.setStyle(NSGlassEffectViewStyle::Regular);
-            // Abstand nach oben festhalten, wenn sich die Fensterhöhe ändert.
-            glass.setAutoresizingMask(if flipped {
+            // Abstand nach oben und nach rechts festhalten, wenn sich das Fenster ändert:
+            // Die Oberfläche hängt am rechten Rand (links kommen die Einstellungen dazu).
+            let top = if flipped {
                 NSAutoresizingMaskOptions::ViewMaxYMargin
             } else {
                 NSAutoresizingMaskOptions::ViewMinYMargin
-            });
+            };
+            glass.setAutoresizingMask(top | NSAutoresizingMaskOptions::ViewMinXMargin);
             content.addSubview_positioned_relativeTo(&glass, NSWindowOrderingMode::Below, None::<&NSView>);
             views.push(glass);
         }

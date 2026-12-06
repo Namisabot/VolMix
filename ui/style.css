@@ -50,16 +50,29 @@ body {
 button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; }
 svg { width: 100%; height: 100%; fill: currentColor; }
 
+/* Alles hängt am rechten Fensterrand. Gehen die Einstellungen auf, wird das Fenster
+   nach links breiter, und „Ton“ bleibt, wo es ist. */
+body { display: flex; justify-content: flex-end; align-items: flex-start; }
 #root {
   display: flex;
   flex-direction: column;
+  flex: none;
+  width: 360px;
   gap: var(--gap);
   padding: 10px;
-  max-height: 680px;
+  /* --max-h: so viel passt auf den Bildschirm (setzt main.js); der Rest scrollt */
+  max-height: var(--max-h, 680px);
   overflow-y: auto;
   scrollbar-width: none;
 }
-#root::-webkit-scrollbar { display: none; }
+#root::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; }
+
+/* Einstellungen: eigene Bubble links neben „Ton“ */
+#side { flex: none; width: 310px; padding: 10px 0 10px 10px; }
+.tile.settings {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 6px 8px;
+  max-height: calc(var(--max-h, 680px) - 20px); overflow-y: auto; scrollbar-width: none;
+}
 
 /* Bubble: der Glas-Hintergrund kommt von macOS, darum hier kein eigener Hintergrund. */
 .tile {
@@ -200,6 +213,10 @@ body.collapsed #apps, body.collapsed #empty { display: none !important; }
 .mini-row { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; }
 .mini-name { width: 56px; flex: none; font-size: 12px; }
 .mini-row input[type="range"] { height: 18px; }
+.mini-switch { margin-left: auto; display: flex; padding: 2px; border-radius: 12px; }
+.mini-switch:focus-visible { outline: 1.5px solid var(--lav); }
+.mini-switch.on .switch { background: var(--lav); }
+.mini-switch.on .switch::after { transform: translateX(14px); }
 .color-pick {
   margin-left: auto; display: flex; align-items: center; gap: 7px; padding: 3px 4px 3px 3px; border-radius: 9px;
   font-size: 12px;
@@ -234,3 +251,14 @@ body.collapsed #apps, body.collapsed #empty { display: none !important; }
 /* Hinweis oben: Update geladen */
 .banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; }
 .banner-text { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; }
+
+/* Bubbles aus: kein Hintergrund hinter den Lautstärke-Bubbles, nur Regler, Symbole und
+   Text. Ein weicher Schatten hält alles auf jedem Hintergrund lesbar. */
+:root { --bare-shadow: rgba(255, 255, 255, 0.85); }
+@media (prefers-color-scheme: dark) {
+  :root { --bare-shadow: rgba(0, 0, 0, 0.75); }
+}
+body.bare .vol { background: none !important; box-shadow: none !important; }
+body.bare .vol > * { filter: drop-shadow(0 0 1.5px var(--bare-shadow)) drop-shadow(0 1px 3px var(--bare-shadow)); }
+body.bare .vol { --track: rgba(127, 127, 127, 0.55); --round: rgba(127, 127, 127, 0.35); }
+body.bare .vol .tile-sub, body.bare .vol .pct { color: var(--text); opacity: 0.8; }
