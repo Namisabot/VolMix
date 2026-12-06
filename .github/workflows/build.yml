@@ -1,7 +1,10 @@
 # Baut VolMix auf einem Mac, testet die Logik, startet die fertige App probeweise
 # (Starttest) und veröffentlicht sie auf Wunsch als Release.
 #
-# - Jede Änderung an main und jeder Pull Request: bauen und testen, nichts veröffentlichen.
+# - Jede Änderung an main: bauen, testen und als Testversion ("snapshot", Pre-Release)
+#   veröffentlichen. Sie wird bei jeder Änderung ersetzt und verdrängt nie die
+#   offizielle Version ("latest").
+# - Jeder Pull Request: bauen und testen, nichts veröffentlichen.
 # - "Run workflow" (manuell oder per API): bauen und als Release "v<Version>" mit .dmg
 #   veröffentlichen. Die Version steht in src-tauri/tauri.conf.json. Gibt es das
 #   Release schon, wird die .dmg darin ersetzt. Mit release = false nur als Artifact.
@@ -31,6 +34,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
+  SNAPSHOT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   build:
@@ -59,7 +63,10 @@ jobs:
           fi
 
       - name: App bauen
-        run: tauri build --bundles app,dmg --config "{\"version\":\"${{ steps.version.outputs.version }}\"}"
+        run: |
+          # Testversionen zeigen im ⋯-Menü, von welchem Stand sie sind.
+          if [[ "$SNAPSHOT" == "true" ]]; then export VOLMIX_BUILD="Testversion ${GITHUB_SHA::7}"; fi
+          tauri build --bundles app,dmg --config "{\"version\":\"${{ steps.version.outputs.version }}\"}"
 
       - name: Starttest (startet die App und bleibt sie im Leerlauf ruhig?)
         run: |
@@ -103,6 +110,29 @@ jobs:
           name: VolMix-${{ steps.version.outputs.version }}
           path: out/*.dmg
           retention-days: 7
+
+      - name: Testversion veröffentlichen (snapshot)
+        if: ${{ env.SNAPSHOT == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          SHORT="${GITHUB_SHA::7}"
+          mkdir -p snapshot
+          cp out/*.dmg "snapshot/VolMix_${VERSION}-snapshot-${SHORT}_aarch64.dmg"
+          {
+            echo "**Testversion** vom neuesten Stand (\`${SHORT}\`): $(git log -1 --format=%s)"
+            echo
+            cat .github/snapshot-notes.md
+          } > snapshot-notes.md
+          # Die alte Testversion samt Markierung ersetzen, damit es immer nur eine gibt.
+          gh release delete snapshot --cleanup-tag --yes 2>/dev/null || true
+          gh release create snapshot snapshot/*.dmg \
+            --target "$GITHUB_SHA" \
+            --title "VolMix Testversion (${VERSION}, Stand ${SHORT})" \
+            --notes-file snapshot-notes.md \
+            --prerelease \
+            --latest=false
 
       - name: Release veröffentlichen
         if: ${{ env.RELEASE == 'true' }}

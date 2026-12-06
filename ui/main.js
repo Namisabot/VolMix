@@ -160,7 +160,9 @@ loginBtn.addEventListener("click", async () => {
   }
 });
 if (window.__TAURI__.app) {
-  window.__TAURI__.app.getVersion().then((v) => (document.getElementById("version").textContent = "VolMix " + v)).catch(() => {});
+  Promise.all([window.__TAURI__.app.getVersion(), invoke("build_label").catch(() => null)])
+    .then(([v, label]) => (document.getElementById("version").textContent = "VolMix " + v + (label ? " · " + label : "")))
+    .catch(() => {});
 }
 
 function paintOutput() {

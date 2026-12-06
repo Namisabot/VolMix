@@ -143,6 +143,12 @@ async fn quit(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Zusatz zur Versionsnummer, z. B. „Testversion 1a2b3c4“ (leer bei offiziellen Versionen).
+#[tauri::command]
+async fn build_label() -> Result<Option<String>, String> {
+    Ok(option_env!("VOLMIX_BUILD").map(str::to_string))
+}
+
 #[tauri::command]
 async fn get_login_item() -> Result<login::LoginState, String> {
     Ok(login::state())
@@ -248,6 +254,7 @@ fn main() {
             fit_window,
             set_glass,
             quit,
+            build_label,
             get_login_item,
             set_login_item,
             open_login_settings

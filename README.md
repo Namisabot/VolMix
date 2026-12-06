@@ -98,6 +98,11 @@ Jede Version erscheint unter
 [Releases](https://github.com/Namisabot/VolMix/releases/latest) als `.dmg`-Datei,
 zusammen mit einer kurzen Anleitung zum Installieren.
 
+Wer den neuesten Stand ausprobieren will: Nach jeder Änderung erscheint automatisch eine
+[Testversion](https://github.com/Namisabot/VolMix/releases/tag/snapshot) (als
+„Pre-release“ markiert). Sie wird bei jeder Änderung ersetzt und zeigt im ⋯-Menü
+„Testversion“ und den Stand an.
+
 ## Selbst bauen (optional)
 
 Benötigt Rust und die Tauri-Kommandozeile:
