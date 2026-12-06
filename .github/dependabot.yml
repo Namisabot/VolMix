@@ -1,0 +1,39 @@
+# Dependabot schaut einmal pro Woche (montags früh), ob es neue Versionen der Bausteine
+# gibt, die VolMix nutzt, und schlägt Updates als Pull Request vor. Kleine Updates
+# kommen gebündelt in einem Pull Request, große (z. B. Tauri 3) einzeln. Neue Versionen
+# werden erst nach einer Woche vorgeschlagen, damit Fehler darin vorher auffallen.
+# Sicherheits-Updates kommen sofort.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories:
+      - "/"
+      - "/fuzz"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    groups:
+      rust-bausteine:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "Bausteine"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Abläufe"

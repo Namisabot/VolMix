@@ -1,5 +1,9 @@
 # VolMix
 
+[![Tests](https://github.com/Namisabot/VolMix/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Namisabot/VolMix/actions/workflows/tests.yml)
+[![Bauen](https://github.com/Namisabot/VolMix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Namisabot/VolMix/actions/workflows/build.yml)
+[![codecov](https://codecov.io/gh/Namisabot/VolMix/graph/badge.svg)](https://codecov.io/gh/Namisabot/VolMix)
+
 VolMix regelt auf dem Mac die Lautstärke jeder App einzeln und kann jede App
 stumm schalten. Die App lebt in der Menüleiste: Ein Klick auf das Symbol öffnet
 schwebende Glas-Bubbles im Stil von macOS Tahoe:
@@ -42,9 +46,37 @@ Gespeicherte Lautstärken liegen in
 
 | Ordner | Inhalt |
 | --- | --- |
-| `volmix-audio/` | Audio-Kern in Rust (Core Audio Taps, Lautstärke, Speichern) |
+| `volmix-core/` | Die Logik ohne macOS-Anbindung: welche Apps erscheinen, wann umgeleitet wird, Tonberechnung, Speichern. Komplett getestet. |
+| `volmix-audio/` | Die Anbindung an macOS (Core Audio Taps, Geräte, App-Symbole) |
 | `src-tauri/` | Die Menüleisten-App (Tauri 2) |
 | `ui/` | Die Oberfläche (HTML/CSS/JavaScript) |
+| `fuzz/` | Zufallstests (Fuzzing) für `volmix-core` |
+
+## Tests
+
+Die gesamte Logik steckt in `volmix-core` und lässt sich ohne Mac testen. Statt echter
+Apps und Audiogeräte nutzt sie dort eine simulierte Umgebung.
+
+- **Unit-Tests** prüfen jede Regel einzeln. Sie laufen bei jeder Änderung und müssen
+  mindestens 90 % der Codezeilen durchlaufen ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
+- **Starttest:** Jede Änderung wird auf einem Mac gebaut. Die fertige App startet
+  dort probeweise und darf im Leerlauf kaum Rechenzeit brauchen.
+- **Dauertest (Soak):** simuliert lange Betriebszeiten mit vielen zufälligen
+  Ereignissen (Apps starten und beenden, Ton, Regler, Gerätewechsel, Fehler) und prüft
+  nach jedem Schritt alle Regeln.
+- **Zufallstests (Fuzzing):** füttern die Logik mit Millionen zufälliger Eingaben,
+  z. B. kaputten Einstellungsdateien oder ungewöhnlichen Tonpuffern.
+
+Dauer- und Zufallstests laufen einmal pro Woche und lassen sich unter Actions →
+„Lange Tests“ → „Run workflow“ jederzeit starten. Zusätzlich prüft CodeQL den Code
+auf Sicherheitslücken, und Dependabot schlägt wöchentlich Updates der Bausteine vor.
+
+```sh
+cargo test -p volmix-core --features testing                     # Unit-Tests
+SOAK_SECONDS=300 cargo test --release -p volmix-core --features testing \
+  --test soak -- --ignored --nocapture                           # Dauertest, 5 Minuten
+cd fuzz && cargo +nightly fuzz run mixer_events                   # Zufallstest
+```
 
 ## Installieren
 

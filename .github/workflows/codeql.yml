@@ -1,0 +1,54 @@
+# CodeQL: GitHubs automatische Sicherheitsprüfung des Quellcodes. Prüft den Rust-Code,
+# die Oberfläche (JavaScript) und die Abläufe in .github/workflows. Funde erscheinen
+# im Repo unter Security → Code scanning.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Prüfen (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            runner: ubuntu-latest
+          - language: javascript-typescript
+            runner: ubuntu-latest
+          # Die Anbindung an Core Audio gibt es nur unter macOS.
+          - language: rust
+            runner: macos-26
+    steps:
+      - uses: actions/checkout@v6
+
+      - if: matrix.language == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

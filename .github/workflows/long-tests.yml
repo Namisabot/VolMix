@@ -1,0 +1,99 @@
+# Lange Tests, einmal pro Woche (Nacht auf Montag) und per Knopf "Run workflow":
+# - Zufallstests (Fuzzing): füttern die Logik mit Millionen zufälliger Eingaben
+#   (kaputte Dateien, seltsame Tonpuffer, wilde Abfolgen von Ereignissen) und suchen
+#   nach Abstürzen oder verletzten Regeln. Gefundene Testfälle werden aufgehoben und
+#   beim nächsten Mal wiederverwendet.
+# - Dauertest (Soak): simuliert lange Betriebszeiten und prüft nach jedem Schritt, dass
+#   nichts hängen bleibt, nichts wächst und jede Einstellung richtig ankommt.
+name: Lange Tests
+
+on:
+  schedule:
+    - cron: "30 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      fuzz_minutes:
+        description: "Minuten Zufallstest pro Prüfziel"
+        type: number
+        default: 10
+      soak_minutes:
+        description: "Minuten Dauertest"
+        type: number
+        default: 20
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Zufallstest ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [settings_file, audio_render, device_data, app_grouping, mixer_events]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Gesammelte Testfälle laden
+        uses: actions/cache/restore@v5
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Zufallstest
+        working-directory: fuzz
+        env:
+          MINUTES: ${{ inputs.fuzz_minutes || 10 }}
+        run: |
+          mkdir -p "corpus/${{ matrix.target }}"
+          cargo fuzz run ${{ matrix.target }} "corpus/${{ matrix.target }}" -- \
+            -max_total_time=$(( MINUTES * 60 )) -rss_limit_mb=4096 -print_final_stats=1
+
+      - name: Testfälle aufheben
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      - name: Gefundenen Fehlerfall hochladen
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: fehlerfall-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+
+  soak:
+    name: Dauertest
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Dauertest
+        env:
+          MINUTES: ${{ inputs.soak_minutes || 20 }}
+        run: |
+          export SOAK_SECONDS=$(( MINUTES * 60 ))
+          cargo test --release -p volmix-core --features testing --test soak -- --ignored --nocapture

@@ -1,5 +1,7 @@
-# Baut VolMix und veröffentlicht es als Release.
+# Baut VolMix auf einem Mac, testet die Logik, startet die fertige App probeweise
+# (Starttest) und veröffentlicht sie auf Wunsch als Release.
 #
+# - Jede Änderung an main und jeder Pull Request: bauen und testen, nichts veröffentlichen.
 # - "Run workflow" (manuell oder per API): bauen und als Release "v<Version>" mit .dmg
 #   veröffentlichen. Die Version steht in src-tauri/tauri.conf.json. Gibt es das
 #   Release schon, wird die .dmg darin ersetzt. Mit release = false nur als Artifact.
@@ -8,7 +10,9 @@ name: VolMix bauen
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
     inputs:
       release:
@@ -20,8 +24,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  # Getrennt nach Anlass, damit eine neue Änderung kein laufendes Release abbricht.
+  group: build-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
 
 jobs:
   build:
@@ -33,6 +42,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Logik testen (volmix-core)
+        run: cargo test -p volmix-core --features testing
 
       - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
         run: npm install --global @tauri-apps/cli@^2
@@ -49,6 +61,35 @@ jobs:
       - name: App bauen
         run: tauri build --bundles app,dmg --config "{\"version\":\"${{ steps.version.outputs.version }}\"}"
 
+      - name: Starttest (startet die App und bleibt sie im Leerlauf ruhig?)
+        run: |
+          APP="target/release/bundle/macos/VolMix.app"
+          EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          "$EXE" > starttest.log 2>&1 &
+          PID=$!
+          # Verbrauchte Rechenzeit in Sekunden (ps zeigt [[h:]m:]s.ss).
+          cputime() { ps -o time= -p "$PID" | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; print s }'; }
+          alive() {
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "::error::VolMix ist beim Start abgestürzt oder hat sich beendet."
+              cat starttest.log
+              exit 1
+            fi
+          }
+          sleep 10; alive
+          T1=$(cputime)
+          sleep 20; alive
+          T2=$(cputime)
+          LOAD=$(awk -v a="$T1" -v b="$T2" 'BEGIN { printf "%.1f", (b - a) / 20 * 100 }')
+          echo "CPU-Last im Leerlauf: ${LOAD} %"
+          echo "### Starttest: VolMix läuft, CPU-Last im Leerlauf ${LOAD} %" >> "$GITHUB_STEP_SUMMARY"
+          kill "$PID"; sleep 2; kill -9 "$PID" 2>/dev/null || true
+          if awk -v l="$LOAD" 'BEGIN { exit !(l > 20) }'; then
+            echo "::error::VolMix braucht im Leerlauf zu viel Rechenzeit (${LOAD} %)."
+            cat starttest.log
+            exit 1
+          fi
+
       - name: Ergebnis einsammeln
         run: |
           mkdir -p out
@@ -56,7 +97,7 @@ jobs:
           ls -la out
 
       - name: Als Download bereitstellen (ohne Release)
-        if: ${{ !(startsWith(github.ref, 'refs/tags/v') || inputs.release) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RELEASE != 'true' }}
         uses: actions/upload-artifact@v6
         with:
           name: VolMix-${{ steps.version.outputs.version }}
@@ -64,7 +105,7 @@ jobs:
           retention-days: 7
 
       - name: Release veröffentlichen
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.release }}
+        if: ${{ env.RELEASE == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}

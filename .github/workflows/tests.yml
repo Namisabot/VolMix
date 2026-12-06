@@ -1,0 +1,65 @@
+# Prüft jede Änderung: Unit-Tests der Logik (volmix-core) unter Linux, misst dabei, wie
+# viel vom Code die Tests durchlaufen (mindestens 90 % der Zeilen), und lädt den Bericht
+# zu codecov.io hoch. Bauen und Starten der App unter macOS prüft "VolMix bauen".
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  unit:
+    name: Unit-Tests und Abdeckung
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # Upload zu codecov.io ohne geheimen Schlüssel (OIDC)
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Tests ausführen
+        run: cargo llvm-cov --no-report -p volmix-core --features testing
+
+      - name: Abdeckung prüfen (mindestens 90 % der Zeilen)
+        run: |
+          {
+            echo '### Abdeckung der Unit-Tests (volmix-core)'
+            echo '```'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov report --summary-only --fail-under-lines 90
+
+      - name: Bericht für codecov.io erstellen
+        run: cargo llvm-cov report --codecov --output-path codecov.json
+
+      - name: Zu codecov.io hochladen
+        uses: codecov/codecov-action@v7
+        with:
+          files: codecov.json
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: false
