@@ -101,12 +101,11 @@
         </button>
         <div id="version" class="drawer-foot"></div>
       </div>
+      <!-- Kleiner Pfeil unten in der Bubble: klappt die App-Liste ein und aus -->
+      <button id="appsToggle" class="toggle" aria-expanded="false" title="Apps zeigen" aria-label="Apps zeigen">
+        <svg viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
     </section>
-
-    <!-- Pfeil zum Ein- und Ausklappen der App-Liste -->
-    <button id="appsToggle" class="tile glass toggle" aria-expanded="false" title="Apps zeigen" aria-label="Apps zeigen">
-      <svg viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
 
     <section id="apps" class="app-list"></section>
     <div id="empty" class="tile glass empty" hidden>Keine geöffneten Apps gefunden.</div>

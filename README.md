@@ -14,7 +14,7 @@ schwebende Glas-Bubbles im Stil von macOS Tahoe:
   macOS-Dienste in einem Eintrag
 - **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
   Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben. Die Liste
-  klappt der kleine Pfeil unter „Ton“ auf und zu.
+  klappt der kleine Pfeil unten in „Ton“ auf und zu.
 
 Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
 App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
@@ -47,7 +47,7 @@ sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblen
 
 ## Darstellung anpassen
 
-- **Ein- und ausklappen:** Der kleine Pfeil unter der Ton-Bubble zeigt die App-Liste
+- **Ein- und ausklappen:** Der kleine Pfeil unten in der Ton-Bubble zeigt die App-Liste
   (Pfeil nach unten) oder blendet sie aus (Pfeil nach oben). Anfangs ist sie
   eingeklappt, sodass VolMix wie der Lautstärkeregler von macOS nur „Ton“ zeigt.
   VolMix merkt sich, wie du es zuletzt eingestellt hast.

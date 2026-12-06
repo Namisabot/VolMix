@@ -185,14 +185,14 @@ input[type="range"]:disabled { opacity: 0.4; }
 .empty { color: var(--text-2); text-align: center; padding: 22px 16px; line-height: 1.5; }
 .error { color: var(--danger); font-size: 12px; }
 
-/* Pfeil unter „Ton“: klappt die App-Liste ein und aus */
+/* Kleiner Pfeil unten in der Ton-Bubble: klappt die App-Liste ein und aus */
 .toggle {
-  align-self: center; width: 46px; height: 20px; padding: 0; border-radius: 10px;
-  display: grid; place-items: center; color: var(--text-2); flex: none;
+  display: grid; place-items: center; width: 44px; height: 16px; margin: 2px auto -8px;
+  border-radius: 8px; color: var(--text-2);
 }
-.toggle svg { width: 16px; height: 16px; transition: transform 0.2s ease; }
+.toggle svg { width: 15px; height: 15px; transition: transform 0.2s ease; }
 .toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-.toggle:hover { color: var(--text); }
+.toggle:hover { color: var(--text); background: var(--hover); }
 .toggle:focus-visible { outline: 1.5px solid var(--lav); }
 body.collapsed #apps, body.collapsed #empty { display: none !important; }
 
