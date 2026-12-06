@@ -10,9 +10,12 @@ schwebende Glas-Bubbles im Stil von macOS Tahoe:
 
 - **Ton:** Gesamtlautstärke, Stumm-Knopf und Auswahl des Ausgabegeräts
   (z. B. Lautsprecher, Kopfhörer, Bildschirm)
-- **System:** Systemtöne, Hinweise und andere macOS-Dienste in einem Eintrag
+- **System:** Systemtöne, Hinweise, Finder, Aktivitätsanzeige und andere
+  macOS-Dienste in einem Eintrag
 - **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
-  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben.
+  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben. Über das
+  kleine Auge lässt sich eine App ausblenden; im ⋯-Menü unter „Ausgeblendete Apps“
+  kommt sie per Klick zurück. Ihre Lautstärke gilt auch ausgeblendet weiter.
 
 Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
 App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
@@ -38,8 +41,8 @@ Sobald du eine App leiser oder stumm stellst, leitet VolMix den Ton genau dieser
 Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder entfernt.
 
 Gespeicherte Lautstärken liegen in
-`~/Library/Application Support/VolMix/volumes.json`, weitere Einstellungen in
-`settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
+`~/Library/Application Support/VolMix/volumes.json`, ausgeblendete Apps in
+`hidden.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
 (Systemeinstellungen → Allgemein → Anmeldeobjekte).
 
 ## Aufbau

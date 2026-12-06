@@ -12,7 +12,7 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{ActivationPolicy, AppHandle, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
-use volmix_audio::{AppInfo, Mixer, OutputState};
+use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState};
 
 /// Breite des Fensters (logische Punkte). Die Höhe passt sich dem Inhalt an.
 const WIDTH: f64 = 360.0;
@@ -29,6 +29,8 @@ struct AppState {
 struct Snapshot {
     output: OutputState,
     apps: Vec<AppInfo>,
+    /// Ausgeblendete Apps (für das ⋯-Menü)
+    hidden: Vec<HiddenApp>,
     error: Option<String>,
 }
 
@@ -73,7 +75,14 @@ fn quit_app(app: &AppHandle) {
 #[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<Snapshot, String> {
     let m = lock(&state.mixer);
-    Ok(Snapshot { output: m.output(), apps: m.apps(), error: m.error() })
+    Ok(Snapshot { output: m.output(), apps: m.apps(), hidden: m.hidden_apps(), error: m.error() })
+}
+
+/// App aus der Liste aus- oder wieder einblenden. Ihre Lautstärke gilt weiter.
+#[tauri::command]
+async fn set_hidden(state: State<'_, AppState>, key: String, hidden: bool) -> Result<(), String> {
+    lock(&state.mixer).set_hidden(&key, hidden);
+    Ok(())
 }
 
 #[tauri::command]
@@ -232,6 +241,7 @@ fn main() {
             get_state,
             set_volume,
             set_muted,
+            set_hidden,
             set_output_volume,
             set_output_muted,
             set_output_device,

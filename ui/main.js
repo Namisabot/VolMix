@@ -17,6 +17,8 @@ const ICONS = {
   hdmi: '<svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   airplay: '<svg viewBox="0 0 24 24"><path d="M7 16.5a7 7 0 1 1 10 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M9.6 13.6a3.3 3.3 0 1 1 4.8 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 15l4 5H8z"/></svg>',
   other: '<svg viewBox="0 0 24 24"><rect x="6" y="3.5" width="12" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="14.5" r="3"/><circle cx="12" cy="7.5" r="1.2"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M2.8 12s3.3-6 9.2-6 9.2 6 9.2 6-3.3 6-9.2 6-9.2-6-9.2-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.7"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.8 12s3.3-6 9.2-6 9.2 6 9.2 6-3.3 6-9.2 6-9.2-6-9.2-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.7"/><path d="M4.5 4.5l15 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 const speakerIcon = (muted, v) => (muted || v === 0 ? ICONS.muted : v < 0.34 ? ICONS.speaker0 : v < 0.67 ? ICONS.speaker1 : ICONS.speaker2);
 const pctText = (v) => Math.round(v * 100) + " %";
@@ -204,13 +206,23 @@ const list = document.getElementById("apps");
 const empty = document.getElementById("empty");
 const rows = new Map(); // key -> Zeile
 
+// App aus- oder wieder einblenden. Die Oberfläche reagiert sofort, Rust speichert es.
+async function setHidden(key, hidden) {
+  try {
+    await invoke("set_hidden", { key, hidden });
+  } catch (e) {
+    flashError(String(e));
+  }
+  refresh();
+}
+
 function makeRow(app) {
   const el = document.createElement("div");
   el.className = "tile glass app";
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
-      <div class="app-head"><span class="app-name"></span><span class="pct"></span></div>
+      <div class="app-head"><span class="app-name"></span><button class="hide-btn" title="Ausblenden">${ICONS.eyeOff}</button><span class="pct"></span></div>
       <div class="slider-row">
         <button class="icon-btn mute"></button>
         <input type="range" min="0" max="100" step="1">
@@ -225,6 +237,15 @@ function makeRow(app) {
     slider: el.querySelector("input"),
   };
   r.slider.setAttribute("aria-label", "Lautstärke " + app.name);
+  const hideBtn = el.querySelector(".hide-btn");
+  hideBtn.setAttribute("aria-label", app.name + " ausblenden");
+  hideBtn.addEventListener("click", () => {
+    rows.delete(app.key);
+    el.remove();
+    empty.hidden = rows.size > 0;
+    scheduleGlass();
+    setHidden(app.key, true);
+  });
 
   r.slider.addEventListener("input", () => {
     const v = r.slider.value / 100;
@@ -260,6 +281,33 @@ function paintRow(r) {
   r.el.title = isSystem
     ? "Systemtöne, Hinweise und andere macOS-Dienste"
     : a.playing ? "" : "Spielt gerade keinen Ton ab. Die Einstellung gilt, sobald die App Ton ausgibt.";
+}
+
+// ---------- Ausgeblendete Apps (im ⋯-Menü) ----------
+const hiddenSection = document.getElementById("hiddenSection");
+const hiddenList = document.getElementById("hiddenList");
+let lastHidden = "";
+function paintHidden(apps) {
+  const key = JSON.stringify(apps.map((a) => [a.key, a.name, a.icon ? 1 : 0]));
+  if (key === lastHidden) return;
+  lastHidden = key;
+  hiddenSection.hidden = apps.length === 0;
+  hiddenList.replaceChildren(
+    ...apps.map((a) => {
+      const b = document.createElement("button");
+      b.className = "drawer-item hidden-app";
+      b.title = "Wieder einblenden";
+      b.innerHTML = `<span class="item-icon">${a.icon ? `<img alt="" src="${a.icon}">` : ICONS.eyeOff}</span><span class="item-name"></span><span class="item-action">${ICONS.eye}</span>`;
+      b.querySelector(".item-name").textContent = a.name;
+      b.setAttribute("aria-label", a.name + " wieder einblenden");
+      b.addEventListener("click", () => {
+        b.remove();
+        setHidden(a.key, false);
+      });
+      return b;
+    })
+  );
+  scheduleGlass();
 }
 
 // ---------- Daten holen ----------
@@ -311,7 +359,12 @@ async function refreshInner() {
       rows.delete(key);
     }
   }
+  const hidden = snap.hidden || [];
+  paintHidden(hidden);
   empty.hidden = snap.apps.length > 0;
+  empty.textContent = hidden.length
+    ? "Alle Apps sind ausgeblendet. Über ⋯ lassen sie sich wieder einblenden."
+    : "Keine geöffneten Apps gefunden.";
   scheduleGlass();
 }
 

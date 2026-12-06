@@ -2,6 +2,7 @@
 
 use objc2_core_audio::*;
 use serde::Serialize;
+use volmix_core::device;
 
 use crate::ca;
 
@@ -12,8 +13,16 @@ const VIRTUAL_MAIN_VOLUME: u32 = u32::from_be_bytes(*b"vmvc");
 const OUT: u32 = kAudioObjectPropertyScopeOutput;
 const MAIN: u32 = kAudioObjectPropertyElementMain;
 
-/// Präfix der UIDs unserer eigenen (privaten) Aggregate Devices.
-pub const OWN_UID_PREFIX: &str = "volmix-";
+// volmix-core kennt die Gerätearten unter denselben Codes.
+const _: () = {
+    assert!(device::TRANSPORT_BUILTIN == kAudioDeviceTransportTypeBuiltIn);
+    assert!(device::TRANSPORT_BLUETOOTH == kAudioDeviceTransportTypeBluetooth);
+    assert!(device::TRANSPORT_BLUETOOTH_LE == kAudioDeviceTransportTypeBluetoothLE);
+    assert!(device::TRANSPORT_USB == kAudioDeviceTransportTypeUSB);
+    assert!(device::TRANSPORT_HDMI == kAudioDeviceTransportTypeHDMI);
+    assert!(device::TRANSPORT_DISPLAYPORT == kAudioDeviceTransportTypeDisplayPort);
+    assert!(device::TRANSPORT_AIRPLAY == kAudioDeviceTransportTypeAirPlay);
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputDevice {
@@ -33,17 +42,6 @@ pub struct OutputState {
     pub can_mute: bool,
 }
 
-fn kind(transport: u32) -> &'static str {
-    match transport {
-        x if x == kAudioDeviceTransportTypeBuiltIn => "builtin",
-        x if x == kAudioDeviceTransportTypeBluetooth || x == kAudioDeviceTransportTypeBluetoothLE => "bluetooth",
-        x if x == kAudioDeviceTransportTypeUSB => "usb",
-        x if x == kAudioDeviceTransportTypeHDMI || x == kAudioDeviceTransportTypeDisplayPort => "hdmi",
-        x if x == kAudioDeviceTransportTypeAirPlay => "airplay",
-        _ => "other",
-    }
-}
-
 pub fn output_devices() -> Vec<OutputDevice> {
     let ids: Vec<AudioObjectID> = ca::get_vec(
         kAudioObjectSystemObject as AudioObjectID,
@@ -53,14 +51,15 @@ pub fn output_devices() -> Vec<OutputDevice> {
     .unwrap_or_default();
 
     ids.into_iter()
-        .filter(|&id| ca::channel_count(id, OUT) > 0)
-        .filter(|&id| ca::get::<u32>(id, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal).unwrap_or(0) == 0)
-        .filter(|&id| !ca::device_uid(id).unwrap_or_default().starts_with(OWN_UID_PREFIX))
+        .filter(|&id| {
+            let hidden = ca::get::<u32>(id, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal).unwrap_or(0) != 0;
+            device::is_listed(ca::channel_count(id, OUT), hidden, &ca::device_uid(id).unwrap_or_default())
+        })
         .map(|id| OutputDevice {
             id,
             name: ca::get_string(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal)
                 .unwrap_or_else(|_| format!("Gerät {id}")),
-            kind: kind(ca::get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal).unwrap_or(0)),
+            kind: device::kind(ca::get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal).unwrap_or(0)),
         })
         .collect()
 }
@@ -86,11 +85,7 @@ pub fn volume(dev: AudioObjectID) -> Option<f32> {
     // Manche Geräte haben nur Lautstärken pro Kanal.
     let l = ca::get_el::<f32>(dev, kAudioDevicePropertyVolumeScalar, OUT, 1).ok();
     let r = ca::get_el::<f32>(dev, kAudioDevicePropertyVolumeScalar, OUT, 2).ok();
-    match (l, r) {
-        (Some(l), Some(r)) => Some((l + r) / 2.0),
-        (Some(v), None) | (None, Some(v)) => Some(v),
-        _ => None,
-    }
+    device::combine(l, r)
 }
 
 pub fn set_volume(dev: AudioObjectID, v: f32) {

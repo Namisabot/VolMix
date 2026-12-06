@@ -137,6 +137,12 @@ input[type="range"]:disabled { opacity: 0.4; }
 .drawer-item .item-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-item .item-hint { display: block; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 .drawer-foot { font-size: 11px; color: var(--text-2); padding: 6px 8px 0; }
+.drawer-section { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 0.5px solid var(--rim); }
+.drawer-label { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 2px 8px 4px; }
+.drawer-item .item-icon img { width: 26px; height: 26px; border-radius: 6px; }
+.drawer-item.hidden-app .item-icon { background: none; }
+.drawer-item .item-action { width: 18px; height: 18px; flex: none; color: var(--text-2); }
+.drawer-item.hidden-app:hover .item-action { color: var(--text); }
 
 /* Ein/Aus-Schalter (z. B. „Beim Anmelden starten“) */
 .switch {
@@ -160,6 +166,15 @@ input[type="range"]:disabled { opacity: 0.4; }
 .app-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .app .slider-row { margin-top: 4px; }
 .app.idle .app-name { opacity: 0.6; }
+/* Kleines Auge zum Ausblenden: dezent, beim Darüberfahren deutlicher */
+.hide-btn {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 5px;
+  color: var(--text-2); opacity: 0.45; align-self: center;
+}
+.hide-btn svg { width: 14px; height: 14px; }
+.app:hover .hide-btn { opacity: 0.85; }
+.hide-btn:hover { opacity: 1; background: var(--hover); color: var(--text); }
+.hide-btn:focus-visible { opacity: 1; outline: 1.5px solid var(--lav); }
 .app.muted .app-icon { opacity: 0.45; filter: grayscale(0.6); }
 .app.muted input[type="range"] { opacity: 0.45; }
 

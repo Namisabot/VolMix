@@ -7,13 +7,7 @@ use objc2_app_kit::{
     NSImage, NSRunningApplication, NSWorkspace,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
-
-/// Was wir über die App hinter einer PID wissen.
-pub struct AppMeta {
-    pub bundle_id: Option<String>,
-    /// Normale App mit Dock-Symbol (keine Menüleisten-App, kein Hintergrunddienst).
-    pub regular: bool,
-}
+use volmix_core::grouping::AppMeta;
 
 /// `None`, wenn es zu der PID keine "App" gibt (z. B. bei Systemdiensten).
 pub fn app_meta(pid: i32) -> Option<AppMeta> {

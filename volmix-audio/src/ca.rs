@@ -17,12 +17,7 @@ pub struct CaError {
 
 impl std::fmt::Display for CaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let b = self.status.to_be_bytes();
-        if b.iter().all(|c| c.is_ascii_graphic()) {
-            write!(f, "{} fehlgeschlagen: '{}'", self.what, String::from_utf8_lossy(&b))
-        } else {
-            write!(f, "{} fehlgeschlagen: {}", self.what, self.status)
-        }
+        write!(f, "{} fehlgeschlagen: {}", self.what, volmix_core::device::status_text(self.status))
     }
 }
 
@@ -142,28 +137,20 @@ pub fn device_uid(dev: AudioObjectID) -> Result<String, CaError> {
     get_string(dev, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal)
 }
 
+// Die Auswertung in volmix-core setzt dieses Speicher-Layout voraus.
+const _: () = {
+    use objc2_core_audio_types::{AudioBuffer, AudioBufferList};
+    assert!(std::mem::offset_of!(AudioBufferList, mBuffers) == volmix_core::abl::FIRST_BUFFER);
+    assert!(size_of::<AudioBuffer>() == volmix_core::abl::BUFFER_SIZE);
+    assert!(std::mem::offset_of!(AudioBuffer, mNumberChannels) == 0);
+};
+
 /// Anzahl der Kanäle eines Geräts in einem Scope (Input/Output).
 pub fn channel_count(dev: AudioObjectID, scope: u32) -> u32 {
     // AudioBufferList hat variable Länge, daher als Bytes lesen.
-    let Ok(bytes) = get_vec::<u8>(dev, kAudioDevicePropertyStreamConfiguration, scope) else {
-        return 0;
-    };
-    if bytes.len() < 4 {
-        return 0;
-    }
-    let n_buffers = u32::from_ne_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    // Layout: u32 mNumberBuffers, (Padding auf 8), dann AudioBuffer{u32 ch, u32 size, *mut data}
-    let first = std::mem::offset_of!(objc2_core_audio_types::AudioBufferList, mBuffers);
-    let stride = size_of::<objc2_core_audio_types::AudioBuffer>();
-    let mut total = 0;
-    for i in 0..n_buffers {
-        let off = first + i * stride;
-        if off + 4 > bytes.len() {
-            break;
-        }
-        total += u32::from_ne_bytes(bytes[off..off + 4].try_into().unwrap());
-    }
-    total
+    get_vec::<u8>(dev, kAudioDevicePropertyStreamConfiguration, scope)
+        .map(|bytes| volmix_core::abl::channel_count(&bytes))
+        .unwrap_or(0)
 }
 
 /// Bevorzugte Stereo-Kanäle (1-basiert) des Ausgabegeräts, Standard [1, 2].

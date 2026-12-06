@@ -1,6 +1,6 @@
 [package]
 name = "volmix-audio"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
@@ -16,3 +16,4 @@ objc2-core-foundation = "0.3"
 objc2-foundation = "0.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+volmix-core = { path = "../volmix-core" }

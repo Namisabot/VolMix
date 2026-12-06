@@ -1,9 +1,8 @@
 ## Neu in dieser Version
 
-- **Alle geöffneten Apps** stehen jetzt mit Regler in der Liste, auch bevor sie Ton abspielen. Deine Einstellung greift, sobald die App Ton ausgibt.
-- **Startet beim Anmelden** automatisch. Ausschalten: in der Ton-Bubble auf **⋯** → **Beim Anmelden starten**.
-- **Nur noch ein VolMix:** Eine ältere Kopie, die noch läuft, wird beim Start beendet. VolMix taucht nicht mehr selbst in der Liste auf.
-- **Robuster:** Klappt das Regeln einer App nicht, versucht VolMix es nur noch mit Pausen erneut, statt den Mac zu belasten. Verschwindet die App-Datei (z. B. ausgeworfenes Disk-Image), beendet sich VolMix von selbst.
+- **Apps ausblenden:** An jeder App sitzt ein kleines Auge. Ein Klick blendet die App aus. In der Ton-Bubble unter **⋯** → **Ausgeblendete Apps** holst du sie per Klick zurück. Die Lautstärke einer ausgeblendeten App gilt weiter.
+- **Finder und Aktivitätsanzeige** stehen jetzt im Eintrag **System**.
+- **Gründlich getestet:** Die gesamte Logik wird bei jeder Änderung automatisch geprüft, dazu wöchentlich ein Dauertest und Zufallstests. Jede Version wird vor dem Veröffentlichen probeweise auf einem Mac gestartet.
 
 ## So installierst du diese Version
 

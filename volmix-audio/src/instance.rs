@@ -25,16 +25,11 @@ pub fn quit_older_instances() {
     let me = std::process::id() as i32;
     let older: Vec<(i32, Retained<NSRunningApplication>)> = objc2::rc::autoreleasepool(|_| {
         let mine = launch_time(&NSRunningApplication::currentApplication());
-        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(BUNDLE_ID))
-            .iter()
-            .filter(|a| a.processIdentifier() != me)
-            // Nur ältere Instanzen. Ist eine andere neuer, beendet sie uns.
-            .filter(|a| match (mine, launch_time(a)) {
-                (Some(m), Some(t)) => t <= m,
-                _ => true,
-            })
-            .map(|a| (a.processIdentifier(), a))
-            .collect()
+        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(BUNDLE_ID));
+        let others: Vec<(i32, Option<f64>)> = apps.iter().map(|a| (a.processIdentifier(), launch_time(&a))).collect();
+        // Nur ältere Instanzen. Ist eine andere neuer, beendet sie uns.
+        let pids = volmix_core::instance::older_instances(me, mine, &others);
+        apps.iter().filter(|a| pids.contains(&a.processIdentifier())).map(|a| (a.processIdentifier(), a)).collect()
     });
     if older.is_empty() {
         return;

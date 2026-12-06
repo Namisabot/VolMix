@@ -14,6 +14,8 @@ use objc2_core_audio::*;
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
+use volmix_core::device;
+use volmix_core::dsp::{self, Route};
 
 use crate::ca::{self, check, CaError};
 
@@ -34,11 +36,20 @@ impl Shared {
     }
 }
 
+/// Der IOProc-Block: Zeitpunkte und Puffer, wie Core Audio sie übergibt.
+type IoBlock = dyn Fn(
+    NonNull<AudioTimeStamp>,
+    NonNull<AudioBufferList>,
+    NonNull<AudioTimeStamp>,
+    NonNull<AudioBufferList>,
+    NonNull<AudioTimeStamp>,
+);
+
 pub struct AppTap {
     tap_id: AudioObjectID,
     aggregate_id: AudioObjectID,
     io_proc: AudioDeviceIOProcID,
-    _block: RcBlock<dyn Fn(NonNull<AudioTimeStamp>, NonNull<AudioBufferList>, NonNull<AudioTimeStamp>, NonNull<AudioBufferList>, NonNull<AudioTimeStamp>)>,
+    _block: RcBlock<IoBlock>,
     pub shared: Arc<Shared>,
     /// Die Prozess-Objekte, auf die dieser Tap zeigt (um Änderungen zu erkennen).
     pub objects: Vec<AudioObjectID>,
@@ -69,10 +80,9 @@ impl AppTap {
     pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32) -> Result<Self, CaError> {
         let out_dev = ca::default_output_device()?;
         let output_uid = ca::device_uid(out_dev)?;
+        // Im Eingang des Aggregate Devices stehen zuerst die Eingänge des Geräts, dann der Tap.
         let skip_in = ca::channel_count(out_dev, kAudioObjectPropertyScopeInput) as usize;
-        let stereo = ca::preferred_stereo(out_dev);
-        let out_l = stereo[0].saturating_sub(1) as usize;
-        let out_r = stereo[1].saturating_sub(1) as usize;
+        let route = Route::from_preferred(ca::preferred_stereo(out_dev));
 
         // 1. Tap-Beschreibung: Stereo-Mixdown aller Prozesse der App.
         let nums: Vec<Retained<NSNumber>> = objects.iter().map(|&o| NSNumber::new_u32(o)).collect();
@@ -96,7 +106,7 @@ impl AppTap {
         };
 
         // 2. Private Aggregate Device: echtes Ausgabegerät + Tap.
-        let agg_uid = NSString::from_str(&format!("{}{}", crate::system::OWN_UID_PREFIX, NSUUID::new().UUIDString()));
+        let agg_uid = NSString::from_str(&format!("{}{}", device::OWN_UID_PREFIX, NSUUID::new().UUIDString()));
         let sub = dict(vec![(kAudioSubDeviceUIDKey, obj(NSString::from_str(&output_uid)))]);
         let tap = dict(vec![
             (kAudioSubTapUIDKey, obj(NSString::from_str(&tap_uuid))),
@@ -135,7 +145,7 @@ impl AppTap {
                   _in_time: NonNull<AudioTimeStamp>,
                   output: NonNull<AudioBufferList>,
                   _out_time: NonNull<AudioTimeStamp>| {
-                unsafe { process(&sh, input.as_ptr(), output.as_ptr(), skip_in, out_l, out_r) };
+                unsafe { process(&sh, input.as_ptr(), output.as_ptr(), skip_in, route) };
             },
         );
         let mut io_proc: AudioDeviceIOProcID = None;
@@ -186,85 +196,44 @@ impl Drop for AppTap {
     }
 }
 
-/// Liefert (Zeiger, Abstand zwischen Samples, Anzahl Frames) für Kanal `ch`
-/// über alle Buffer hinweg (interleaved oder nicht).
+/// Die Puffer einer AudioBufferList (leer bei Null-Zeiger).
 #[inline]
-unsafe fn channel(list: *const AudioBufferList, ch: usize) -> Option<(*mut f32, usize, usize)> {
+unsafe fn buffers<'a>(list: *const AudioBufferList) -> &'a [AudioBuffer] {
     if list.is_null() {
-        return None;
+        return &[];
     }
     let n = unsafe { (*list).mNumberBuffers } as usize;
-    let bufs = unsafe { std::ptr::addr_of!((*list).mBuffers) } as *const AudioBuffer;
-    let mut base = 0usize;
-    for i in 0..n {
-        let b = unsafe { &*bufs.add(i) };
-        let nch = b.mNumberChannels as usize;
-        if ch < base + nch {
-            if b.mData.is_null() || nch == 0 {
-                return None;
-            }
-            let frames = b.mDataByteSize as usize / (4 * nch);
-            let ptr = unsafe { (b.mData as *mut f32).add(ch - base) };
-            return Some((ptr, nch, frames));
-        }
-        base += nch;
-    }
-    None
+    let first = unsafe { std::ptr::addr_of!((*list).mBuffers) } as *const AudioBuffer;
+    unsafe { std::slice::from_raw_parts(first, n) }
 }
 
+/// Zeiger auf die Samples eines Puffers und ihre Anzahl; `None` bei fehlenden oder
+/// falsch ausgerichteten Daten.
 #[inline]
-unsafe fn total_channels(list: *const AudioBufferList) -> usize {
-    if list.is_null() {
-        return 0;
-    }
-    let n = unsafe { (*list).mNumberBuffers } as usize;
-    let bufs = unsafe { std::ptr::addr_of!((*list).mBuffers) } as *const AudioBuffer;
-    (0..n).map(|i| unsafe { (*bufs.add(i)).mNumberChannels as usize }).sum()
+fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
+    let ptr = b.mData as *mut f32;
+    (!ptr.is_null() && ptr.is_aligned()).then_some((ptr, b.mDataByteSize as usize / size_of::<f32>()))
 }
 
-/// Echtzeit-Verarbeitung: keine Allokation, keine Locks.
-unsafe fn process(
-    sh: &Shared,
-    input: *const AudioBufferList,
-    output: *mut AudioBufferList,
-    skip_in: usize,
-    out_l: usize,
-    out_r: usize,
-) {
+/// Echtzeit-Verarbeitung: keine Speicher-Anforderung, keine Sperren. Die Rechnung
+/// selbst steckt in `volmix_core::dsp` (dort getestet).
+unsafe fn process(sh: &Shared, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
     let target = f32::from_bits(sh.target.load(Ordering::Relaxed));
     let start = f32::from_bits(sh.current.load(Ordering::Relaxed));
-
-    let in_total = unsafe { total_channels(input) };
-    let tap_l = unsafe { channel(input, skip_in) };
-    let tap_r = if in_total > skip_in + 1 { unsafe { channel(input, skip_in + 1) } } else { tap_l };
-
-    // ~30 ms Rampe bei 48 kHz, verhindert Knacken.
-    const STEP: f32 = 1.0 / 1440.0;
-    let out_total = unsafe { total_channels(output) };
-    let mut end = start;
-    for oc in 0..out_total {
-        let Some((op, ostride, oframes)) = (unsafe { channel(output, oc) }) else { continue };
-        let src = if oc == out_l { tap_l } else if oc == out_r { tap_r } else { None };
-        match src {
-            Some((ip, istride, iframes)) => {
-                let frames = oframes.min(iframes);
-                let mut g = start;
-                for f in 0..frames {
-                    let d = target - g;
-                    g += d.clamp(-STEP, STEP);
-                    unsafe { *op.add(f * ostride) = *ip.add(f * istride) * g };
-                }
-                for f in frames..oframes {
-                    unsafe { *op.add(f * ostride) = 0.0 };
-                }
-                end = g;
-            }
-            None => {
-                for f in 0..oframes {
-                    unsafe { *op.add(f * ostride) = 0.0 };
-                }
-            }
-        }
-    }
+    let inputs = unsafe { buffers(input) }.iter().map(|b| {
+        let data: &[f32] = match samples_ptr(b) {
+            Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },
+            None => &[],
+        };
+        (data, b.mNumberChannels as usize)
+    });
+    let outputs = unsafe { buffers(output) }.iter().map(|b| {
+        let data: &mut [f32] = match samples_ptr(b) {
+            Some((p, n)) => unsafe { std::slice::from_raw_parts_mut(p, n) },
+            None => &mut [],
+        };
+        (data, b.mNumberChannels as usize)
+    });
+    let end = dsp::render_all(inputs, outputs, skip_in, route, start, target);
     sh.current.store(end.to_bits(), Ordering::Relaxed);
 }

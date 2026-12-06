@@ -9,18 +9,22 @@
 //!    schreibt das Ergebnis auf das Ausgabegerät.
 //!
 //! Apps auf 100 % und nicht stumm laufen ohne Tap, also ohne zusätzliche Latenz.
+//!
+//! Die Entscheidungen (welche Apps erscheinen, wann umgeleitet wird, Tonberechnung,
+//! Speichern) trifft `volmix-core`. Dieser Teil verbindet sie mit macOS.
 
 #![cfg(target_os = "macos")]
 
+mod backend;
 mod ca;
 mod icon;
 pub mod instance;
 mod mixer;
 mod procs;
-mod store;
 pub mod system;
 mod tap;
 pub mod watch;
 
-pub use mixer::{AppInfo, Mixer};
+pub use mixer::Mixer;
 pub use system::{OutputDevice, OutputState};
+pub use volmix_core::mixer::{AppInfo, HiddenApp};

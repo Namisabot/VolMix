@@ -3670,7 +3670,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "volmix"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs",
  "objc2",
@@ -3682,11 +3682,12 @@ dependencies = [
  "tauri",
  "tauri-build",
  "volmix-audio",
+ "volmix-core",
 ]
 
 [[package]]
 name = "volmix-audio"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -3700,11 +3701,12 @@ dependencies = [
  "objc2-foundation",
  "serde",
  "serde_json",
+ "volmix-core",
 ]
 
 [[package]]
 name = "volmix-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
