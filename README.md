@@ -15,19 +15,6 @@ schwebende Glas-Bubbles im Stil von macOS Tahoe:
 - **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
   Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben.
 
-### Apps aus- und einblenden
-
-Apps, die du nicht regeln willst, lassen sich aus der Liste ausblenden:
-
-- **Ausblenden:** In der Bubble der App auf das kleine durchgestrichene Auge neben
-  der Prozentzahl klicken. Die App verschwindet sofort aus der Liste.
-- **Wieder einblenden:** In der Ton-Bubble auf **⋯** klicken. Unter
-  „Ausgeblendete Apps“ stehen alle ausgeblendeten Apps, auch solche, die gerade nicht
-  laufen. Ein Klick auf eine App holt sie zurück in die Liste.
-
-Eine ausgeblendete App behält ihre Lautstärke und ihre Stummschaltung. VolMix merkt
-sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblenden.
-
 Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
 App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
 sich einstellen, ob VolMix beim Anmelden startet (Standard: an), und VolMix beenden
@@ -43,6 +30,19 @@ wachsenden Pausen erneut, damit der Mac nicht belastet wird.
 - Beim ersten Regeln fragt macOS einmal nach der Erlaubnis für „Audioaufnahme“.
   Die ist nötig, damit VolMix den Ton einer App leiser machen kann. Es wird nichts
   aufgenommen oder gespeichert.
+
+## Apps aus- und einblenden
+
+Apps, die du nicht regeln willst, lassen sich aus der Liste ausblenden:
+
+- **Ausblenden:** In der Bubble der App auf das kleine durchgestrichene Auge neben
+  der Prozentzahl klicken. Die App verschwindet sofort aus der Liste.
+- **Wieder einblenden:** In der Ton-Bubble auf **⋯** klicken. Unter
+  „Ausgeblendete Apps“ stehen alle ausgeblendeten Apps, auch solche, die gerade nicht
+  laufen. Ein Klick auf eine App holt sie zurück in die Liste.
+
+Eine ausgeblendete App behält ihre Lautstärke und ihre Stummschaltung. VolMix merkt
+sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblenden.
 
 ## So funktioniert es (kurz)
 
