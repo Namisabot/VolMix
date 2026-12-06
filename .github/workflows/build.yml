@@ -184,12 +184,12 @@ jobs:
           mkdir -p snapshot
           cp out/*.dmg "snapshot/VolMix_${VERSION}_${SHORT}_aarch64.dmg"
           source latest_json.sh
-          latest_json snapshot "Testversion vom Stand ${SHORT}: $(git log -1 --format=%s)"
+          latest_json snapshot "Test version from commit ${SHORT}: $(git log -1 --format=%s)"
           for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
             if [[ -f "$f" ]]; then cp "$f" snapshot/; fi
           done
           {
-            echo "**Testversion** vom neuesten Stand (\`${SHORT}\`): $(git log -1 --format=%s)"
+            echo "**Test version** of the latest commit (\`${SHORT}\`): $(git log -1 --format=%s)"
             echo
             cat .github/snapshot-notes.md
           } > snapshot-notes.md
@@ -197,7 +197,7 @@ jobs:
           gh release delete snapshot --cleanup-tag --yes 2>/dev/null || true
           gh release create snapshot snapshot/* \
             --target "$GITHUB_SHA" \
-            --title "VolMix Testversion (${VERSION%%-*}, Nr. ${GITHUB_RUN_NUMBER}, Stand ${SHORT})" \
+            --title "VolMix test version (${VERSION%%-*}, build ${GITHUB_RUN_NUMBER}, commit ${SHORT})" \
             --notes-file snapshot-notes.md \
             --prerelease \
             --latest=false
@@ -210,7 +210,7 @@ jobs:
         run: |
           TAG="v${VERSION}"
           source latest_json.sh
-          latest_json "$TAG" "VolMix ${VERSION}: Neuerungen stehen auf github.com/${GITHUB_REPOSITORY}/releases"
+          latest_json "$TAG" "VolMix ${VERSION}: see what is new at github.com/${GITHUB_REPOSITORY}/releases"
           FILES=(out/*.dmg)
           for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
             if [[ -f "$f" ]]; then FILES+=("$f"); fi

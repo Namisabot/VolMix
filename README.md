@@ -1,120 +1,130 @@
 # VolMix
 
 [![Tests](https://github.com/Namisabot/VolMix/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Namisabot/VolMix/actions/workflows/tests.yml)
-[![Bauen](https://github.com/Namisabot/VolMix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Namisabot/VolMix/actions/workflows/build.yml)
+[![Build](https://github.com/Namisabot/VolMix/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Namisabot/VolMix/actions/workflows/build.yml)
 [![codecov](https://codecov.io/gh/Namisabot/VolMix/graph/badge.svg)](https://codecov.io/gh/Namisabot/VolMix)
 
-VolMix regelt auf dem Mac die Lautstärke jeder App einzeln und kann jede App
-stumm schalten. Die App lebt in der Menüleiste: Ein Klick auf das Symbol öffnet
-schwebende Glas-Bubbles im Stil von macOS Tahoe:
+VolMix sets the volume of every app on your Mac separately and can mute any app.
+It lives in the menu bar: one click on its icon opens floating glass bubbles in the
+style of macOS Tahoe:
 
-- **Ton:** Gesamtlautstärke, Stumm-Knopf und Auswahl des Ausgabegeräts
-  (z. B. Lautsprecher, Kopfhörer, Bildschirm)
-- **System:** Systemtöne, Hinweise, Finder, Aktivitätsanzeige und andere
-  macOS-Dienste in einem Eintrag
-- **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
-  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben. Die Liste
-  klappt der kleine Pfeil unten in „Ton“ auf und zu.
+- **Ton (Sound):** overall volume, mute button and the choice of output device
+  (for example speakers, headphones or a display)
+- **System:** system sounds, alerts, Finder, Activity Monitor and other macOS
+  services in one entry
+- **Apps:** every open app with its own slider and mute button, even before it
+  plays any sound. Apps that are playing sound are listed first when you open VolMix.
+  The small arrow at the bottom of the Sound bubble shows and hides the list.
 
-Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
-App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
-sich einstellen, ob VolMix beim Anmelden startet (Standard: an), und VolMix beenden
-(auch per Rechtsklick auf das Symbol).
+Settings are saved per app and applied automatically as soon as the app plays sound,
+also after a restart. The **⋯** button in the Sound bubble opens the settings: there
+you choose whether VolMix starts when you log in (default: on) and quit VolMix
+(also possible with a right-click on the icon).
 
-Es läuft immer nur ein VolMix: Beim Start wird eine ältere Kopie beendet, die noch
-läuft. Verschwindet die App-Datei (z. B. ein ausgeworfenes Disk-Image), beendet sich
-VolMix von selbst. Klappt das Regeln einer App einmal nicht, versucht VolMix es mit
-wachsenden Pausen erneut, damit der Mac nicht belastet wird.
+Only one VolMix runs at a time: on start, an older copy that is still running is
+closed. If the app file disappears (for example an ejected disk image), VolMix quits
+on its own. If controlling an app fails, VolMix tries again with growing pauses so
+that it does not put load on your Mac.
 
-- Voraussetzung: macOS 14.2 oder neuer (entwickelt für macOS 26 Tahoe, Apple Silicon)
-- Kein Zusatztreiber nötig: VolMix nutzt die „Core Audio Process Taps“ von Apple.
-- Beim ersten Regeln fragt macOS einmal nach der Erlaubnis für „Audioaufnahme“.
-  Die ist nötig, damit VolMix den Ton einer App leiser machen kann. Es wird nichts
-  aufgenommen oder gespeichert.
+- Requires macOS 14.2 or later (made for macOS 26 Tahoe on Apple silicon)
+- No extra driver needed: VolMix uses Apple's "Core Audio process taps".
+- The first time you turn an app down, macOS asks once for permission to record
+  system audio ("System Audio Recording Only"). VolMix needs this to make an app
+  quieter. Nothing is recorded or saved.
+- The app's interface is in German. The German labels are given below with their
+  English meaning.
 
-## Apps aus- und einblenden
+## Hiding and showing apps
 
-Apps, die du nicht regeln willst, lassen sich aus der Liste ausblenden:
+You can hide apps you don't want to control:
 
-- **Ausblenden:** In der Bubble der App auf das kleine durchgestrichene Auge neben
-  der Prozentzahl klicken. Die App verschwindet sofort aus der Liste.
-- **Wieder einblenden:** In der Ton-Bubble auf **⋯** klicken. Unter
-  „Ausgeblendete Apps“ stehen alle ausgeblendeten Apps, auch solche, die gerade nicht
-  laufen. Ein Klick auf eine App holt sie zurück in die Liste.
+- **Hide:** in the app's bubble, click the small crossed-out eye next to the
+  percentage. The app disappears from the list right away.
+- **Show again:** click **⋯** in the Sound bubble. Under "Ausgeblendete Apps"
+  (hidden apps) you find every hidden app, also ones that are not running right now.
+  Click an app to bring it back.
 
-Eine ausgeblendete App behält ihre Lautstärke und ihre Stummschaltung. VolMix merkt
-sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblenden.
+A hidden app keeps its volume and its mute setting. VolMix remembers your choice,
+also after a restart. "System" can be hidden as well.
 
-## Darstellung anpassen
+## Changing the look
 
-- **Ein- und ausklappen:** Der kleine Pfeil unten in der Ton-Bubble zeigt die App-Liste
-  (Pfeil nach unten) oder blendet sie aus (Pfeil nach oben). Anfangs ist sie
-  eingeklappt, sodass VolMix wie der Lautstärkeregler von macOS nur „Ton“ zeigt.
-  VolMix merkt sich, wie du es zuletzt eingestellt hast.
-- **Größe und Abstand:** In der Ton-Bubble auf **⋯** klicken. Unter „Darstellung“
-  stellt **Größe** die Bubbles kleiner oder größer (70 bis 120 %) und **Abstand** den
-  Platz zwischen ihnen.
-- **Farbe:** Ebenfalls unter „Darstellung“ öffnet **Farbe wählen…** einen Farbkreis.
-  Die Regler zeigen die Farbe sofort, **OK** übernimmt sie. **Standard** holt das
-  Lavendel zurück.
+New in version 0.6.0. The settings open as their own bubble to the left of the Sound
+bubble, so you see every change right away.
 
-## Automatische Updates
+- **Collapse and expand:** the small arrow at the bottom of the Sound bubble shows the
+  app list (arrow down) or hides it (arrow up). At first the list is collapsed, so that
+  VolMix only shows "Ton", like the volume control of macOS. VolMix remembers how you
+  left it.
+- **Size and spacing:** click **⋯** in the Sound bubble. Under "Darstellung"
+  (appearance), **Größe** (size) makes the bubbles smaller or larger (70 to 120 %) and
+  **Abstand** (spacing) sets the space between them. The window always stays on the
+  screen; if it doesn't fit, the list scrolls.
+- **Color:** also under "Darstellung", **Farbe wählen…** (choose color) opens a color
+  wheel. The sliders show the color right away, **OK** keeps it. **Standard**
+  (default) brings back the lavender.
+- **Bubbles:** this switch turns the glass background behind the volume bubbles off
+  and on. When it is off, you only see the sliders, icons and text, with a soft shadow
+  so they stay readable on any background.
 
-Ab Version 0.6.0 sucht VolMix selbst nach neuen Versionen: eine Minute nach dem Start
-und danach alle 6 Stunden. Jedes Update ist signiert, und VolMix installiert nur
-Updates mit gültiger Signatur. Einstellen lässt sich das im ⋯-Menü unter
-„Aktualisierung“:
+## Automatic updates
 
-- **Automatisch aktualisieren** (Standard: an): sucht und lädt neue Versionen von
-  selbst. Ist es aus, sucht VolMix nur, wenn du auf **Jetzt suchen** klickst.
-- **Sofort installieren** (erscheint nur bei automatischer Aktualisierung, Standard:
-  aus): Ist es an, installiert VolMix ein Update gleich und startet neu, sobald das
-  Fenster zu ist und keine leiser gestellte App gerade Ton abspielt. Ist es aus, lädt
-  VolMix das Update nur und fragt oben in der Bubble, ob es installiert werden soll.
-- **Auch Testversionen** (Standard: aus): bekommt zusätzlich die
-  [Testversionen](https://github.com/Namisabot/VolMix/releases/tag/snapshot), die nach
-  jeder Änderung entstehen.
+From version 0.6.0 on, VolMix looks for new versions on its own: one minute after it
+starts and then every 6 hours. Every update is signed, and VolMix only installs
+updates with a valid signature. You can change this in the **⋯** settings under
+"Aktualisierung" (updates):
 
-## So funktioniert es (kurz)
+- **Automatisch aktualisieren** (update automatically, default: on): looks for and
+  downloads new versions on its own. When it is off, VolMix only looks when you click
+  **Jetzt suchen** (check now).
+- **Sofort installieren** (install right away; only shown when automatic updates are
+  on, default: off): when it is on, VolMix installs an update right away and restarts
+  as soon as its window is closed and no app that you turned down is playing sound.
+  When it is off, VolMix only downloads the update and asks at the top of the window
+  whether to install it.
+- **Auch Testversionen** (also test versions, default: off): also gets the
+  [test versions](https://github.com/Namisabot/VolMix/releases/tag/snapshot) that are
+  made after every change.
 
-Steht eine App auf 100 % und ist nicht stumm, fasst VolMix sie gar nicht an.
-Sobald du eine App leiser oder stumm stellst, leitet VolMix den Ton genau dieser App
-über sich um, rechnet die Lautstärke herunter und gibt ihn auf deinem aktuellen
-Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder entfernt.
+## How it works (short version)
 
-Gespeicherte Lautstärken liegen in
-`~/Library/Application Support/VolMix/volumes.json`, ausgeblendete Apps in
-`hidden.json`, die Darstellung in `view.json`, die Update-Einstellungen in
-`update.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
-(Systemeinstellungen → Allgemein → Anmeldeobjekte).
+If an app is at 100 % and not muted, VolMix doesn't touch it at all. As soon as you
+turn an app down or mute it, VolMix routes the sound of exactly this app through
+itself, lowers the volume and plays it on your current output device. When you set
+it back to 100 %, the routing is removed again.
 
-## Installieren
+Saved volumes are kept in `~/Library/Application Support/VolMix/volumes.json`. Next to
+it are hidden apps in `hidden.json`, the look in `view.json` (from 0.6.0), the update
+settings in `update.json` (from 0.6.0) and other settings in `settings.json`. Starting
+at login uses the login items of macOS (System Settings → General → Login Items).
 
-Jede Version erscheint unter
-[Releases](https://github.com/Namisabot/VolMix/releases/latest) als `.dmg`-Datei,
-zusammen mit einer ausführlichen Anleitung zum Installieren. Kurz gesagt:
+## Installing
 
-1. Die `.dmg`-Datei laden, öffnen und **VolMix** auf **Programme** ziehen
-   (eine ältere Version ersetzen).
-2. Programm **Terminal** öffnen, diese Zeile einfügen und Enter drücken:
+Every version is published under
+[Releases](https://github.com/Namisabot/VolMix/releases/latest) as a `.dmg` file,
+together with detailed installation steps. In short:
+
+1. Download the `.dmg` file, open it and drag **VolMix** onto **Applications**
+   (replace an older version).
+2. Open the **Terminal** app, paste this line and press Return:
 
    ```
    pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - /Applications/VolMix.app && open /Applications/VolMix.app
    ```
 
-VolMix ist nicht bei Apple registriert. Darum blockiert macOS jede neue Version, bis
-sie einmal freigegeben ist. Die Zeile erledigt das: Sie beendet ein laufendes VolMix,
-entfernt die Download-Markierung, versieht die App mit einer Signatur nur für diesen
-Mac und startet sie. Das ist nach jeder neuen Version einmal nötig. Ein Weg ohne
-Terminal steht in der Anleitung beim Release.
+VolMix is not registered with Apple, so macOS blocks every new version until you
+allow it once. The line does that: it quits a running VolMix, removes the download
+mark, signs the app for this Mac only and starts it. You need to do this once after
+every new version you install by hand. A way without Terminal is described in the
+installation steps of each release.
 
-Wer den neuesten Stand ausprobieren will: Nach jeder Änderung erscheint automatisch eine
-[Testversion](https://github.com/Namisabot/VolMix/releases/tag/snapshot) (als
-„Pre-release“ markiert). Sie wird bei jeder Änderung ersetzt und zeigt im ⋯-Menü
-„Testversion“ und den Stand an. Mit dem Schalter **Auch Testversionen** kommen sie
-automatisch.
+Want to try the latest state? After every change a
+[test version](https://github.com/Namisabot/VolMix/releases/tag/snapshot) is published
+automatically (marked as "Pre-release"). It is replaced with every change and shows
+"Testversion" and its commit in the **⋯** settings. With the **Auch Testversionen**
+switch, test versions arrive automatically.
 
-## Entwickeln
+## Development
 
-Aufbau, Bauen, Tests und Veröffentlichen von Versionen stehen in
+Structure, building, tests and publishing versions are described in
 [DEVELOPMENT.md](DEVELOPMENT.md).

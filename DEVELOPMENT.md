@@ -1,22 +1,22 @@
-# VolMix entwickeln
+# Developing VolMix
 
-Hier steht alles, was man zum Bauen, Testen und Veröffentlichen von VolMix braucht.
-Was VolMix kann und wie man es installiert, steht im [README](README.md).
+Everything you need to build, test and publish VolMix. What VolMix does and how to
+install it is in the [README](README.md).
 
-## Aufbau
+## Structure
 
-| Ordner | Inhalt |
+| Folder | Contents |
 | --- | --- |
-| `volmix-core/` | Die Logik ohne macOS-Anbindung: welche Apps erscheinen, wann umgeleitet wird, Tonberechnung, Speichern. Komplett getestet. |
-| `volmix-audio/` | Die Anbindung an macOS (Core Audio Taps, Geräte, App-Symbole) |
-| `src-tauri/` | Die Menüleisten-App (Tauri 2) |
-| `ui/` | Die Oberfläche (HTML/CSS/JavaScript) |
-| `fuzz/` | Zufallstests (Fuzzing) für `volmix-core`, mit eigenem Cargo-Workspace |
-| `.github/` | Automatische Abläufe, Dependabot, Codecov und die Texte für Releases |
+| `volmix-core/` | The logic without any macOS code: which apps appear, when sound is routed, sound math, saving, window placement. Fully tested. |
+| `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons) |
+| `src-tauri/` | The menu bar app (Tauri 2) |
+| `ui/` | The interface (HTML/CSS/JavaScript) |
+| `fuzz/` | Random tests (fuzzing) for `volmix-core`, with its own Cargo workspace |
+| `.github/` | Workflows, Dependabot, Codecov and the texts for releases |
 
-## Selbst bauen
+## Building it yourself
 
-Benötigt einen Mac mit Rust und der Tauri-Kommandozeile:
+Needs a Mac with Rust and the Tauri command line:
 
 ```sh
 cargo install tauri-cli --version "^2" --locked
@@ -25,85 +25,81 @@ cargo tauri build --bundles app
 
 ## Tests
 
-Die gesamte Logik steckt in `volmix-core` und lässt sich ohne Mac testen. Statt echter
-Apps und Audiogeräte nutzt sie dort eine simulierte Umgebung (Feature `testing`).
+All of the logic lives in `volmix-core` and can be tested without a Mac. Instead of
+real apps and audio devices it uses a simulated environment there (feature `testing`).
 
-- **Unit-Tests** prüfen jede Regel einzeln. Sie laufen bei jeder Änderung und müssen
-  mindestens 90 % der Codezeilen durchlaufen ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
-- **Starttest:** Jede Änderung wird auf einem Mac gebaut. Die fertige App startet
-  dort probeweise und darf im Leerlauf höchstens 20 % Rechenzeit brauchen.
-- **Dauertest (Soak):** simuliert lange Betriebszeiten mit vielen zufälligen
-  Ereignissen (Apps starten und beenden, Ton, Regler, Gerätewechsel, Fehler) und prüft
-  nach jedem Schritt alle Regeln.
-- **Zufallstests (Fuzzing):** füttern die Logik mit Millionen zufälliger Eingaben,
-  z. B. kaputten Einstellungsdateien oder ungewöhnlichen Tonpuffern. Es gibt fünf
-  Prüfziele: `settings_file`, `audio_render`, `device_data`, `app_grouping`,
-  `mixer_events`.
+- **Unit tests** check every rule on its own. They run on every change and must cover
+  at least 90 % of the lines ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
+- **Start test:** every change is built on a Mac. The finished app is started there
+  as a trial and may use at most 20 % CPU while idle.
+- **Soak test:** simulates long running times with many random events (apps start
+  and quit, sound, sliders, device changes, errors) and checks all rules after every
+  step.
+- **Fuzzing:** feeds the logic with millions of random inputs, for example broken
+  settings files or unusual audio buffers. There are five targets: `settings_file`,
+  `audio_render`, `device_data`, `app_grouping`, `mixer_events`.
 
 ```sh
-cargo test -p volmix-core --features testing                     # Unit-Tests
+cargo test -p volmix-core --features testing                     # unit tests
 SOAK_SECONDS=300 cargo test --release -p volmix-core --features testing \
-  --test soak -- --ignored --nocapture                           # Dauertest, 5 Minuten
-cd fuzz && cargo +nightly fuzz run mixer_events                   # Zufallstest
+  --test soak -- --ignored --nocapture                           # soak test, 5 minutes
+cd fuzz && cargo +nightly fuzz run mixer_events                   # fuzzing
 ```
 
-Der Dauertest gibt am Anfang einen `SOAK_SEED` aus. Mit derselben Zahl
-(`SOAK_SEED=… cargo test …`) lässt sich ein Fehler genau wiederholen.
+The soak test prints a `SOAK_SEED` at the start. With the same number
+(`SOAK_SEED=… cargo test …`) a failure can be repeated exactly.
 
-## Automatische Abläufe (GitHub Actions)
+## Workflows (GitHub Actions)
 
-| Ablauf | Wann | Was |
+| Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | jede Änderung an `main`, jeder Pull Request | Unit-Tests mit Abdeckung (mindestens 90 %), Ergebnis zu Codecov |
-| `build.yml` | jede Änderung an `main`, jeder Pull Request, per Knopf, Tag `v…` | Auf einem Mac bauen, Logik testen, Starttest. Danach je nach Anlass Testversion oder Release veröffentlichen (siehe unten). |
-| `long-tests.yml` | montags 00:30 UTC und per Knopf | Zufallstests (Standard 10 Minuten pro Prüfziel) und Dauertest (Standard 20 Minuten). Gefundene Testfälle werden aufgehoben und beim nächsten Mal wiederverwendet. |
-| `codeql.yml` | jede Änderung an `main`, jeder Pull Request, montags | Sicherheitsprüfung für Rust, JavaScript und die Abläufe selbst |
+| `tests.yml` | every change on `main`, every pull request | Unit tests with coverage (at least 90 %), results to Codecov |
+| `build.yml` | every change on `main`, every pull request, by button, tag `v…` | Build on a Mac, test the logic, start test. Then, depending on the trigger, publish a test version or a release (see below). |
+| `long-tests.yml` | Mondays 00:30 UTC and by button | Fuzzing (10 minutes per target by default) and soak test (20 minutes by default). Test cases that were found are kept and reused next time. |
+| `codeql.yml` | every change on `main`, every pull request, Mondays | Security checks for Rust, JavaScript and the workflows themselves |
 
-Dependabot schlägt jeden Montag gesammelte Updates für die Rust-Bausteine (auch in
-`fuzz/`) und für die Abläufe vor. Neue Versionen werden erst nach 7 Tagen
-vorgeschlagen.
+Every Monday Dependabot suggests grouped updates for the Rust crates (also in
+`fuzz/`) and for the workflows. New versions are only suggested after 7 days.
 
-## Testversion und Releases
+## Test versions and releases
 
-- **Testversion:** Nach jeder Änderung an `main` veröffentlicht `build.yml` das
-  Pre-Release [`snapshot`](https://github.com/Namisabot/VolMix/releases/tag/snapshot)
-  mit der `.dmg`. Es ersetzt jedes Mal das vorige und verdrängt nie die offizielle
-  Version („Latest“). Beim Bauen ist dann `VOLMIX_BUILD` gesetzt, sodass die App im
-  ⋯-Menü „Testversion“ und den Stand anzeigt. Der Text steht in
+- **Test version:** after every change on `main`, `build.yml` publishes the
+  pre-release [`snapshot`](https://github.com/Namisabot/VolMix/releases/tag/snapshot)
+  with the `.dmg`. It replaces the previous one every time and never pushes aside the
+  official version ("Latest"). `VOLMIX_BUILD` is set for that build, so the app shows
+  "Testversion" and the commit in its settings. The text is in
   `.github/snapshot-notes.md`.
-- **Nummer der Testversion:** `<Version>-snapshot.<Lauf>`, z. B. `0.6.0-snapshot.57`.
-  Ist die Version aus `tauri.conf.json` schon offiziell erschienen, nimmt die
-  Testversion die nächste (`0.6.1-snapshot.58`). So ordnet die automatische
-  Aktualisierung jede Testversion zwischen den offiziellen Versionen richtig ein.
-- **Neue Version veröffentlichen:**
-  1. Versionsnummer erhöhen in `src-tauri/tauri.conf.json` und in den
-     `Cargo.toml` von `volmix-core`, `volmix-audio` und `src-tauri`
-     (danach `cargo update -w` und in `fuzz/` `cargo update -p volmix-core`).
-  2. In `.github/release-notes.md` den Abschnitt „Neu in dieser Version“ anpassen.
-  3. Unter Actions → „VolMix bauen“ → „Run workflow“ starten. Das Release heißt
-     `v<Version>` und wird als „Latest“ markiert. Gibt es es schon, wird nur die
-     `.dmg` ersetzt.
+- **Test version numbers:** `<version>-snapshot.<run>`, for example
+  `0.6.0-snapshot.57`. If the version from `tauri.conf.json` has already been
+  released, the test version takes the next one (`0.6.1-snapshot.58`). This way the
+  automatic updates sort every test version correctly between the official versions.
+- **Publishing a new version:**
+  1. Raise the version number in `src-tauri/tauri.conf.json` and in the
+     `Cargo.toml` of `volmix-core`, `volmix-audio` and `src-tauri`
+     (then `cargo update -w`, and in `fuzz/` `cargo update -p volmix-core`).
+  2. Update the "What's new" section in `.github/release-notes.md`.
+  3. Under Actions → "VolMix bauen" → "Run workflow", start the workflow. The release
+     is called `v<version>` and marked as "Latest". If it already exists, only its
+     files are replaced.
 
-## Automatische Updates
+## Automatic updates
 
-VolMix nutzt [tauri-plugin-updater](https://v2.tauri.app/plugin/updater/). Die Regeln
-(welche Version, wann suchen, wann neu starten) stehen in `volmix-core/src/update.rs`,
-Laden und Installieren in `src-tauri/src/update.rs`.
+VolMix uses [tauri-plugin-updater](https://v2.tauri.app/plugin/updater/). The rules
+(which version, when to check, when to restart) are in `volmix-core/src/update.rs`,
+downloading and installing in `src-tauri/src/update.rs`.
 
-- **Signatur:** Jedes Update ist mit einem privaten Schlüssel signiert. Der öffentliche
-  Schlüssel steht in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), der
-  private nur im Secret `TAURI_SIGNING_PRIVATE_KEY` (ohne Passwort) der GitHub-Umgebung
-  `release`. Diese Umgebung dürfen nur `main` und Tags `v*` nutzen; Pull Requests
-  bauen ohne Schlüssel. Mit
-  `requireSignedVersion` muss die signierte Versionsnummer zur angekündigten passen,
-  damit niemand eine alte Version als neue ausgeben kann.
-- **Dateien:** `build.yml` legt an jedes Release und an die Testversion
-  `VolMix_aarch64.app.tar.gz` (das Update) und `latest.json` (Version, Adresse,
-  Signatur). Fehlt das Secret, entsteht nur die `.dmg` (mit Warnung im Ablauf).
-- **Kanäle:** Offizielle Versionen kommen aus
-  `releases/latest/download/latest.json`, Testversionen aus
-  `releases/download/snapshot/latest.json`. Mit „Auch Testversionen“ fragt die App
-  beide und nimmt die neuere.
-- **Schlüssel verloren:** neues Schlüsselpaar erzeugen, öffentlichen Schlüssel in
-  `tauri.conf.json` und privaten ins Secret eintragen. Bereits installierte Versionen
-  müssen dann einmal von Hand aktualisiert werden.
+- **Signature:** every update is signed with a private key. The public key is in
+  `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), the private one only in the
+  secret `TAURI_SIGNING_PRIVATE_KEY` (no password) of the GitHub environment
+  `release`. Only `main` and tags `v*` may use this environment; pull requests build
+  without the key. With `requireSignedVersion` the signed version number must match
+  the announced one, so nobody can pass off an old version as a new one.
+- **Files:** `build.yml` adds `VolMix_aarch64.app.tar.gz` (the update) and
+  `latest.json` (version, address, signature) to every release and to the test
+  version. Without the secret only the `.dmg` is made (with a warning in the run).
+- **Channels:** official versions come from `releases/latest/download/latest.json`,
+  test versions from `releases/download/snapshot/latest.json`. With "Auch
+  Testversionen" (also test versions) the app asks both and takes the newer one.
+- **Lost key:** create a new key pair, put the public key into `tauri.conf.json` and
+  the private one into the secret. Versions that are already installed then have to
+  be updated by hand once.
