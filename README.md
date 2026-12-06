@@ -34,14 +34,17 @@ Gespeicherte Lautstärken liegen in
 | `src-tauri/` | Die Menüleisten-App (Tauri 2) |
 | `ui/` | Die Oberfläche (HTML/CSS/JavaScript) |
 
-## Bauen
+## Neue Version installieren
+
+Jede neue Version erscheint unter
+[Releases](https://github.com/Namisabot/VolMix/releases/latest) als `.dmg`-Datei,
+zusammen mit einer kurzen Anleitung zum Installieren.
+
+## Selbst bauen (optional)
 
 Benötigt Rust und die Tauri-Kommandozeile:
 
 ```sh
 cargo install tauri-cli --version "^2" --locked
-cargo tauri build
+cargo tauri build --bundles app
 ```
-
-Die fertige App liegt danach unter
-`target/release/bundle/macos/VolMix.app` (und als `.dmg` unter `target/release/bundle/dmg/`).

@@ -1,0 +1,66 @@
+# Baut VolMix und veröffentlicht es als Release.
+#
+# - Neuer Tag "v…" (z. B. v0.2.0): bauen und als Release mit .dmg veröffentlichen.
+# - Manuell ("Run workflow"): nur bauen, Ergebnis als Download unter "Artifacts".
+name: VolMix bauen
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
+        run: npm install --global @tauri-apps/cli@^2
+
+      - name: Version bestimmen
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: App bauen
+        run: tauri build --bundles app,dmg --config "{\"version\":\"${{ steps.version.outputs.version }}\"}"
+
+      - name: Ergebnis einsammeln
+        run: |
+          mkdir -p out
+          cp target/release/bundle/dmg/*.dmg out/
+          ls -la out
+
+      - name: Als Download bereitstellen (manuelle Läufe)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v6
+        with:
+          name: VolMix-${{ steps.version.outputs.version }}
+          path: out/*.dmg
+          retention-days: 7
+
+      - name: Release veröffentlichen (Tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/*.dmg \
+            --title "VolMix ${{ steps.version.outputs.version }}" \
+            --notes-file .github/release-notes.md
