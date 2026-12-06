@@ -110,7 +110,8 @@ pub fn set_prefs(app: &AppHandle, prefs: UpdatePrefs) -> UpdateStatus {
 
 async fn check_channel(app: &AppHandle, channel: Channel) -> Result<Option<Update>, String> {
     let url = Url::parse(channel.url()).map_err(|e| e.to_string())?;
-    app.updater_builder()
+    match app
+        .updater_builder()
         .endpoints(vec![url])
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(30))
@@ -118,7 +119,12 @@ async fn check_channel(app: &AppHandle, channel: Channel) -> Result<Option<Updat
         .map_err(|e| e.to_string())?
         .check()
         .await
-        .map_err(|e| e.to_string())
+    {
+        Ok(found) => Ok(found),
+        // Keine latest.json (z. B. noch kein Release mit Updates): nichts Neues.
+        Err(tauri_plugin_updater::Error::ReleaseNotFound) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Sucht in den erlaubten Kanälen und nimmt das neueste Update.
