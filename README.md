@@ -53,44 +53,8 @@ Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder e
 
 Gespeicherte Lautstärken liegen in
 `~/Library/Application Support/VolMix/volumes.json`, ausgeblendete Apps in
-`hidden.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
-(Systemeinstellungen → Allgemein → Anmeldeobjekte).
-
-## Aufbau
-
-| Ordner | Inhalt |
-| --- | --- |
-| `volmix-core/` | Die Logik ohne macOS-Anbindung: welche Apps erscheinen, wann umgeleitet wird, Tonberechnung, Speichern. Komplett getestet. |
-| `volmix-audio/` | Die Anbindung an macOS (Core Audio Taps, Geräte, App-Symbole) |
-| `src-tauri/` | Die Menüleisten-App (Tauri 2) |
-| `ui/` | Die Oberfläche (HTML/CSS/JavaScript) |
-| `fuzz/` | Zufallstests (Fuzzing) für `volmix-core` |
-
-## Tests
-
-Die gesamte Logik steckt in `volmix-core` und lässt sich ohne Mac testen. Statt echter
-Apps und Audiogeräte nutzt sie dort eine simulierte Umgebung.
-
-- **Unit-Tests** prüfen jede Regel einzeln. Sie laufen bei jeder Änderung und müssen
-  mindestens 90 % der Codezeilen durchlaufen ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
-- **Starttest:** Jede Änderung wird auf einem Mac gebaut. Die fertige App startet
-  dort probeweise und darf im Leerlauf kaum Rechenzeit brauchen.
-- **Dauertest (Soak):** simuliert lange Betriebszeiten mit vielen zufälligen
-  Ereignissen (Apps starten und beenden, Ton, Regler, Gerätewechsel, Fehler) und prüft
-  nach jedem Schritt alle Regeln.
-- **Zufallstests (Fuzzing):** füttern die Logik mit Millionen zufälliger Eingaben,
-  z. B. kaputten Einstellungsdateien oder ungewöhnlichen Tonpuffern.
-
-Dauer- und Zufallstests laufen einmal pro Woche und lassen sich unter Actions →
-„Lange Tests“ → „Run workflow“ jederzeit starten. Zusätzlich prüft CodeQL den Code
-auf Sicherheitslücken, und Dependabot schlägt wöchentlich Updates der Bausteine vor.
-
-```sh
-cargo test -p volmix-core --features testing                     # Unit-Tests
-SOAK_SECONDS=300 cargo test --release -p volmix-core --features testing \
-  --test soak -- --ignored --nocapture                           # Dauertest, 5 Minuten
-cd fuzz && cargo +nightly fuzz run mixer_events                   # Zufallstest
-```
+`hidden.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart
+nutzt die Anmeldeobjekte von macOS (Systemeinstellungen → Allgemein → Anmeldeobjekte).
 
 ## Installieren
 
@@ -103,11 +67,7 @@ Wer den neuesten Stand ausprobieren will: Nach jeder Änderung erscheint automat
 „Pre-release“ markiert). Sie wird bei jeder Änderung ersetzt und zeigt im ⋯-Menü
 „Testversion“ und den Stand an.
 
-## Selbst bauen (optional)
+## Entwickeln
 
-Benötigt Rust und die Tauri-Kommandozeile:
-
-```sh
-cargo install tauri-cli --version "^2" --locked
-cargo tauri build --bundles app
-```
+Aufbau, Bauen, Tests und Veröffentlichen von Versionen stehen in
+[DEVELOPMENT.md](DEVELOPMENT.md).
