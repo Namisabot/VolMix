@@ -1,14 +1,17 @@
 # VolMix
 
-Ein Lautstärkemixer pro App für macOS, ähnlich wie der Lautstärkemixer von Windows.
-VolMix sitzt in der Menüleiste. Ein Klick auf das Symbol öffnet ein Fenster in
-Glas-Optik (wie das Kontrollzentrum von macOS Tahoe):
+VolMix regelt auf dem Mac die Lautstärke jeder App einzeln und kann jede App
+stumm schalten. Die App lebt in der Menüleiste: Ein Klick auf das Symbol öffnet
+schwebende Glas-Bubbles im Stil von macOS Tahoe:
 
-- oben die **Gesamtlautstärke** mit Stumm-Knopf und **Auswahl des Ausgabegeräts**
-- darunter alle **Apps**, die Ton abspielen, jeweils mit eigenem Regler und Stumm-Knopf
+- **Ton:** Gesamtlautstärke, Stumm-Knopf und Auswahl des Ausgabegeräts
+  (z. B. Lautsprecher, Kopfhörer, Bildschirm)
+- **System:** Systemtöne, Hinweise und andere macOS-Dienste in einem Eintrag
+- **Apps:** jede App, die Ton abspielt, mit eigenem Regler und Stumm-Knopf
 
-Die Einstellungen werden pro App gespeichert und beim nächsten Mal automatisch
-wieder angewendet. Rechtsklick auf das Symbol zeigt „VolMix beenden“.
+Die Einstellungen werden pro App gespeichert und beim nächsten Start der App
+automatisch wieder angewendet. Über den ⋯-Knopf in der Ton-Bubble (oder per
+Rechtsklick auf das Symbol) lässt sich VolMix beenden.
 
 - Voraussetzung: macOS 14.2 oder neuer (entwickelt für macOS 26 Tahoe, Apple Silicon)
 - Kein Zusatztreiber nötig: VolMix nutzt die „Core Audio Process Taps“ von Apple.
