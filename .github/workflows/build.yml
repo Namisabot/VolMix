@@ -195,7 +195,7 @@ jobs:
           } > snapshot-notes.md
           # Die alte Testversion samt Markierung ersetzen, damit es immer nur eine gibt.
           gh release delete snapshot --cleanup-tag --yes 2>/dev/null || true
-          gh release create snapshot snapshot/*.dmg \
+          gh release create snapshot snapshot/* \
             --target "$GITHUB_SHA" \
             --title "VolMix Testversion (${VERSION%%-*}, Nr. ${GITHUB_RUN_NUMBER}, Stand ${SHORT})" \
             --notes-file snapshot-notes.md \
