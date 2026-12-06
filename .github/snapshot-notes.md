@@ -1,4 +1,4 @@
-Diese Version wird bei jeder Änderung automatisch gebaut, getestet und hier ersetzt. Sie ist zum Ausprobieren gedacht. Die offizielle Version steht unter [Releases → Latest](https://github.com/Namisabot/VolMix/releases/latest). Im ⋯-Menü von VolMix steht bei einer Testversion „Testversion“ und der Stand.
+Diese Version wird bei jeder Änderung automatisch gebaut, getestet und hier ersetzt. Sie ist zum Ausprobieren gedacht. Die offizielle Version steht unter [Releases → Latest](https://github.com/Namisabot/VolMix/releases/latest). Im ⋯-Menü von VolMix steht bei einer Testversion „Testversion“ und der Stand. Mit ⋯ → **Aktualisierung** → **Auch Testversionen** kommen Testversionen automatisch.
 
 ## Installieren
 

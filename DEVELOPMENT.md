@@ -71,6 +71,10 @@ vorgeschlagen.
   Version („Latest“). Beim Bauen ist dann `VOLMIX_BUILD` gesetzt, sodass die App im
   ⋯-Menü „Testversion“ und den Stand anzeigt. Der Text steht in
   `.github/snapshot-notes.md`.
+- **Nummer der Testversion:** `<Version>-snapshot.<Lauf>`, z. B. `0.6.0-snapshot.57`.
+  Ist die Version aus `tauri.conf.json` schon offiziell erschienen, nimmt die
+  Testversion die nächste (`0.6.1-snapshot.58`). So ordnet die automatische
+  Aktualisierung jede Testversion zwischen den offiziellen Versionen richtig ein.
 - **Neue Version veröffentlichen:**
   1. Versionsnummer erhöhen in `src-tauri/tauri.conf.json` und in den
      `Cargo.toml` von `volmix-core`, `volmix-audio` und `src-tauri`
@@ -79,3 +83,25 @@ vorgeschlagen.
   3. Unter Actions → „VolMix bauen“ → „Run workflow“ starten. Das Release heißt
      `v<Version>` und wird als „Latest“ markiert. Gibt es es schon, wird nur die
      `.dmg` ersetzt.
+
+## Automatische Updates
+
+VolMix nutzt [tauri-plugin-updater](https://v2.tauri.app/plugin/updater/). Die Regeln
+(welche Version, wann suchen, wann neu starten) stehen in `volmix-core/src/update.rs`,
+Laden und Installieren in `src-tauri/src/update.rs`.
+
+- **Signatur:** Jedes Update ist mit einem privaten Schlüssel signiert. Der öffentliche
+  Schlüssel steht in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), der
+  private nur im GitHub-Secret `TAURI_SIGNING_PRIVATE_KEY` (ohne Passwort). Mit
+  `requireSignedVersion` muss die signierte Versionsnummer zur angekündigten passen,
+  damit niemand eine alte Version als neue ausgeben kann.
+- **Dateien:** `build.yml` legt an jedes Release und an die Testversion
+  `VolMix_aarch64.app.tar.gz` (das Update) und `latest.json` (Version, Adresse,
+  Signatur). Fehlt das Secret, entsteht nur die `.dmg` (mit Warnung im Ablauf).
+- **Kanäle:** Offizielle Versionen kommen aus
+  `releases/latest/download/latest.json`, Testversionen aus
+  `releases/download/snapshot/latest.json`. Mit „Auch Testversionen“ fragt die App
+  beide und nimmt die neuere.
+- **Schlüssel verloren:** neues Schlüsselpaar erzeugen, öffentlichen Schlüssel in
+  `tauri.conf.json` und privaten ins Secret eintragen. Bereits installierte Versionen
+  müssen dann einmal von Hand aktualisiert werden.

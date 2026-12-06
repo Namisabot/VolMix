@@ -164,7 +164,7 @@ loginBtn.addEventListener("click", async () => {
 });
 if (window.__TAURI__.app) {
   Promise.all([window.__TAURI__.app.getVersion(), invoke("build_label").catch(() => null)])
-    .then(([v, label]) => (document.getElementById("version").textContent = "VolMix " + v + (label ? " · " + label : "")))
+    .then(([v, label]) => (document.getElementById("version").textContent = "VolMix " + v.split("-")[0] + (label ? " · " + label : "")))
     .catch(() => {});
 }
 
@@ -357,6 +357,98 @@ invoke("load_view")
     applyView();
   })
   .catch(() => applyView());
+
+// ---------- Aktualisierung ----------
+const autoUpdBtn = document.getElementById("autoUpdBtn");
+const installNowBtn = document.getElementById("installNowBtn");
+const snapshotsBtn = document.getElementById("snapshotsBtn");
+const updText = document.getElementById("updText");
+const updBtn = document.getElementById("updBtn");
+const updBanner = document.getElementById("updBanner");
+const bannerText = document.getElementById("bannerText");
+let upd = null;
+let laterFor = null; // „Später“ gedrückt für diese Version
+
+// „0.6.1-snapshot.57“ → „0.6.1 (Testversion)“
+const niceVersion = (v) => (v && v.includes("-snapshot") ? v.split("-")[0] + " (Testversion)" : v || "");
+
+function setSwitch(btn, on) {
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-checked", String(on));
+}
+
+function paintUpdate(u) {
+  if (!u) return;
+  upd = u;
+  setSwitch(autoUpdBtn, u.auto);
+  setSwitch(installNowBtn, u.install_now);
+  setSwitch(snapshotsBtn, u.snapshots);
+  installNowBtn.hidden = !u.auto;
+  const v = niceVersion(u.version);
+  let text = "";
+  let button = "Jetzt suchen";
+  let action = "check";
+  switch (u.phase) {
+    case "checking": text = "Suche nach Updates …"; action = null; break;
+    case "up_to_date": text = "VolMix ist aktuell."; break;
+    case "downloading": text = `Lade ${v} …` + (u.percent != null ? ` ${u.percent} %` : ""); action = null; break;
+    case "ready": text = `${v} ist geladen.`; button = "Installieren"; action = "install"; break;
+    case "installing": text = `Installiere ${v} …`; action = null; break;
+    case "installed":
+      text = u.install_now ? `${v} ist installiert und startet, sobald es passt.` : `${v} ist installiert.`;
+      button = "Neu starten"; action = "install"; break;
+    case "failed": text = u.message || "Update fehlgeschlagen."; button = "Erneut suchen"; break;
+  }
+  updText.textContent = text;
+  updBtn.hidden = !action;
+  updBtn.textContent = button;
+  updBtn.classList.toggle("ok", action === "install");
+  updBtn.dataset.action = action || "";
+  // Hinweis oben, wenn ein geladenes Update auf „Installieren“ wartet
+  const ask = u.phase === "ready" && laterFor !== u.version;
+  if (ask) bannerText.textContent = `VolMix ${v} ist bereit.`;
+  if (updBanner.hidden === ask) {
+    updBanner.hidden = !ask;
+    scheduleGlass();
+  }
+}
+
+async function saveUpdatePrefs(change) {
+  if (!upd) return;
+  const next = { auto: upd.auto, installNow: upd.install_now, snapshots: upd.snapshots, ...change };
+  try {
+    paintUpdate(await invoke("set_update_prefs", next));
+  } catch (e) {
+    flashError(String(e));
+  }
+}
+autoUpdBtn.addEventListener("click", () => upd && saveUpdatePrefs({ auto: !upd.auto }));
+installNowBtn.addEventListener("click", () => upd && saveUpdatePrefs({ installNow: !upd.install_now }));
+snapshotsBtn.addEventListener("click", () => upd && saveUpdatePrefs({ snapshots: !upd.snapshots }));
+
+async function installUpdate() {
+  updBtn.disabled = true;
+  try {
+    await invoke("install_update"); // VolMix startet danach neu
+  } catch (e) {
+    flashError(String(e));
+  }
+  updBtn.disabled = false;
+  refresh();
+}
+updBtn.addEventListener("click", async () => {
+  if (updBtn.dataset.action === "install") return installUpdate();
+  if (updBtn.dataset.action === "check") {
+    try { await invoke("check_update"); } catch (e) { flashError(String(e)); }
+    setTimeout(refresh, 300);
+  }
+});
+document.getElementById("bannerInstall").addEventListener("click", installUpdate);
+document.getElementById("bannerLater").addEventListener("click", () => {
+  laterFor = upd && upd.version;
+  updBanner.hidden = true;
+  scheduleGlass();
+});
 
 function paintOutput() {
   const s = out.state;
@@ -556,6 +648,7 @@ async function refreshInner() {
   }
   const hidden = snap.hidden || [];
   paintHidden(hidden);
+  paintUpdate(snap.update);
   empty.hidden = snap.apps.length > 0;
   empty.textContent = hidden.length
     ? "Alle Apps sind ausgeblendet. Über ⋯ lassen sie sich wieder einblenden."

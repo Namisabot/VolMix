@@ -3,12 +3,17 @@
 #
 # - Jede Änderung an main: bauen, testen und als Testversion ("snapshot", Pre-Release)
 #   veröffentlichen. Sie wird bei jeder Änderung ersetzt und verdrängt nie die
-#   offizielle Version ("latest").
+#   offizielle Version ("latest"). Ihre Nummer ist "<nächste Version>-snapshot.<Lauf>",
+#   damit die automatische Aktualisierung sie richtig einordnet.
 # - Jeder Pull Request: bauen und testen, nichts veröffentlichen.
 # - "Run workflow" (manuell oder per API): bauen und als Release "v<Version>" mit .dmg
 #   veröffentlichen. Die Version steht in src-tauri/tauri.conf.json. Gibt es das
 #   Release schon, wird die .dmg darin ersetzt. Mit release = false nur als Artifact.
 # - Neuer Tag "v…": bauen und als Release veröffentlichen.
+#
+# Automatische Updates: Ist das Secret TAURI_SIGNING_PRIVATE_KEY gesetzt, entstehen
+# zusätzlich das signierte Update (VolMix_aarch64.app.tar.gz) und latest.json, das die
+# App liest. Ohne Secret wird nur die .dmg gebaut.
 name: VolMix bauen
 
 on:
@@ -55,18 +60,47 @@ jobs:
 
       - name: Version bestimmen
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          BASE=$(jq -r .version src-tauri/tauri.conf.json)
+          BUNDLE=""
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "$SNAPSHOT" == "true" ]]; then
+            # Ist diese Version schon offiziell erschienen, gehört die Testversion zur nächsten.
+            if gh release view "v$BASE" >/dev/null 2>&1; then
+              BASE=$(echo "$BASE" | awk -F. '{ print $1 "." $2 "." $3 + 1 }')
+            fi
+            VERSION="${BASE}-snapshot.${GITHUB_RUN_NUMBER}"
+            BUNDLE="${BASE}.${GITHUB_RUN_NUMBER}"
           else
-            echo "version=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_OUTPUT"
+            VERSION="$BASE"
           fi
+          echo "Version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
 
       - name: App bauen
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          VERSION: ${{ steps.version.outputs.version }}
+          BUNDLE: ${{ steps.version.outputs.bundle }}
         run: |
           # Testversionen zeigen im ⋯-Menü, von welchem Stand sie sind.
           if [[ "$SNAPSHOT" == "true" ]]; then export VOLMIX_BUILD="Testversion ${GITHUB_SHA::7}"; fi
-          tauri build --bundles app,dmg --config "{\"version\":\"${{ steps.version.outputs.version }}\"}"
+          CONFIG=$(jq -n --arg v "$VERSION" '{ version: $v }')
+          # macOS erwartet als Build-Nummer nur Zahlen (z. B. 0.6.1.57).
+          if [[ -n "$BUNDLE" ]]; then
+            CONFIG=$(jq --arg b "$BUNDLE" '.bundle.macOS.bundleVersion = $b' <<< "$CONFIG")
+          fi
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            CONFIG=$(jq '.bundle.createUpdaterArtifacts = true' <<< "$CONFIG")
+          else
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt: gebaut ohne Dateien für automatische Updates."
+          fi
+          tauri build --bundles app,dmg --config "$CONFIG"
 
       - name: Starttest (startet die App und bleibt sie im Leerlauf ruhig?)
         run: |
@@ -101,7 +135,30 @@ jobs:
         run: |
           mkdir -p out
           cp target/release/bundle/dmg/*.dmg out/
+          UPD=target/release/bundle/macos/VolMix.app.tar.gz
+          if [[ -f "$UPD" ]]; then
+            cp "$UPD" out/VolMix_aarch64.app.tar.gz
+            cp "$UPD.sig" out/VolMix_aarch64.app.tar.gz.sig
+          fi
           ls -la out
+
+      # latest.json sagt der App, welche Version es gibt, wo das Update liegt und wie
+      # seine Signatur lautet. Aufruf: latest_json <Release-Tag> <Notiz>
+      - name: Update-Beschreibung vorbereiten
+        run: |
+          cat > latest_json.sh <<'SCRIPT'
+          latest_json() {
+            [[ -f out/VolMix_aarch64.app.tar.gz.sig ]] || return 0
+            jq -n \
+              --arg v "$VERSION" \
+              --arg n "$2" \
+              --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg s "$(cat out/VolMix_aarch64.app.tar.gz.sig)" \
+              --arg u "https://github.com/${GITHUB_REPOSITORY}/releases/download/$1/VolMix_aarch64.app.tar.gz" \
+              '{ version: $v, notes: $n, pub_date: $d, platforms: { "darwin-aarch64": { signature: $s, url: $u } } }' \
+              > out/latest.json
+          }
+          SCRIPT
 
       - name: Als Download bereitstellen (ohne Release)
         if: ${{ github.event_name == 'workflow_dispatch' && env.RELEASE != 'true' }}
@@ -119,7 +176,12 @@ jobs:
         run: |
           SHORT="${GITHUB_SHA::7}"
           mkdir -p snapshot
-          cp out/*.dmg "snapshot/VolMix_${VERSION}-snapshot-${SHORT}_aarch64.dmg"
+          cp out/*.dmg "snapshot/VolMix_${VERSION}_${SHORT}_aarch64.dmg"
+          source latest_json.sh
+          latest_json snapshot "Testversion vom Stand ${SHORT}: $(git log -1 --format=%s)"
+          for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
+            if [[ -f "$f" ]]; then cp "$f" snapshot/; fi
+          done
           {
             echo "**Testversion** vom neuesten Stand (\`${SHORT}\`): $(git log -1 --format=%s)"
             echo
@@ -129,7 +191,7 @@ jobs:
           gh release delete snapshot --cleanup-tag --yes 2>/dev/null || true
           gh release create snapshot snapshot/*.dmg \
             --target "$GITHUB_SHA" \
-            --title "VolMix Testversion (${VERSION}, Stand ${SHORT})" \
+            --title "VolMix Testversion (${VERSION%%-*}, Nr. ${GITHUB_RUN_NUMBER}, Stand ${SHORT})" \
             --notes-file snapshot-notes.md \
             --prerelease \
             --latest=false
@@ -141,11 +203,17 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG="v${VERSION}"
+          source latest_json.sh
+          latest_json "$TAG" "VolMix ${VERSION}: Neuerungen stehen auf github.com/${GITHUB_REPOSITORY}/releases"
+          FILES=(out/*.dmg)
+          for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
+            if [[ -f "$f" ]]; then FILES+=("$f"); fi
+          done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" out/*.dmg --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" --notes-file .github/release-notes.md
           else
-            gh release create "$TAG" out/*.dmg \
+            gh release create "$TAG" "${FILES[@]}" \
               --target "$GITHUB_SHA" \
               --title "VolMix ${VERSION}" \
               --notes-file .github/release-notes.md \

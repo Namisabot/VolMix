@@ -8,6 +8,13 @@
 <body class="collapsed">
   <!-- Das Fenster selbst ist unsichtbar. Sichtbar sind nur die Glas-Bubbles (Klasse "glass"). -->
   <main id="root">
+    <!-- Hinweis: ein Update ist geladen und wartet aufs Installieren -->
+    <div id="updBanner" class="tile glass banner" hidden>
+      <span id="bannerText" class="banner-text"></span>
+      <button id="bannerLater" class="mini-btn">Später</button>
+      <button id="bannerInstall" class="mini-btn ok">Installieren</button>
+    </div>
+
     <!-- Systembereich: Ausgabegerät und Gesamtlautstärke -->
     <section class="tile glass" id="outputTile">
       <div class="tile-head">
@@ -60,6 +67,27 @@
               <button id="colorReset" class="mini-btn" title="Zurück zu Lavendel">Standard</button>
               <button id="colorOk" class="mini-btn ok">OK</button>
             </div>
+          </div>
+        </div>
+        <div id="updateSection" class="drawer-section">
+          <div class="drawer-label">Aktualisierung</div>
+          <button id="autoUpdBtn" class="drawer-item" role="switch" aria-checked="false">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V8h-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="item-name">Automatisch aktualisieren</span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button id="installNowBtn" class="drawer-item sub" role="switch" aria-checked="false" hidden>
+            <span class="item-name">Sofort installieren<span class="item-hint">Aus: erst laden, dann fragen</span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <button id="snapshotsBtn" class="drawer-item" role="switch" aria-checked="false">
+            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.6 17.3a2 2 0 0 0 1.7 3.2h9.4a2 2 0 0 0 1.7-3.2l-4.9-8.6V3.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><path d="M8 14.5h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+            <span class="item-name">Auch Testversionen</span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+          <div class="update-row">
+            <span id="updText" class="update-text"></span>
+            <button id="updBtn" class="mini-btn">Jetzt suchen</button>
           </div>
         </div>
         <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">

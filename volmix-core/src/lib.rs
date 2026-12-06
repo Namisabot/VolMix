@@ -12,6 +12,7 @@ pub mod instance;
 pub mod login;
 pub mod mixer;
 pub mod setting;
+pub mod update;
 pub mod view;
 
 #[cfg(any(test, feature = "testing"))]

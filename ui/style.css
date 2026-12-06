@@ -223,3 +223,14 @@ body.collapsed #apps, body.collapsed #empty { display: none !important; }
   border: 2px solid #ffffff; transform: translate(-50%, -50%); background: var(--lav);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
 }
+
+/* Aktualisierung im ⋯-Menü */
+.drawer-item.sub { padding-left: 44px; }
+.drawer-item.sub .item-name { font-size: 12px; }
+.update-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 2px; min-height: 26px; }
+.update-text { flex: 1; min-width: 0; font-size: 11px; color: var(--text-2); }
+.mini-btn:disabled { opacity: 0.45; cursor: default; filter: none; }
+
+/* Hinweis oben: Update geladen */
+.banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; }
+.banner-text { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; }

@@ -326,6 +326,12 @@ impl<B: Backend> Mixer<B> {
         self.taps.get(key)
     }
 
+    /// Spielt gerade eine App Ton ab, die VolMix leiser oder stumm stellt (auch eine
+    /// ausgeblendete)? Dann wäre ein Neustart von VolMix kurz laut zu hören.
+    pub fn busy(&self) -> bool {
+        self.groups.iter().any(|g| g.running_output && self.taps.contains_key(&g.key))
+    }
+
     pub fn tap_count(&self) -> usize {
         self.taps.len()
     }
@@ -398,6 +404,22 @@ mod tests {
         m.set_volume("com.hnc.Discord", 1.0);
         assert_eq!(m.tap_count(), 0);
         assert_eq!(m.backend().live_taps(), 0);
+    }
+
+    #[test]
+    fn busy_only_while_a_turned_down_app_plays() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        let mut m = mixer(b);
+        assert!(!m.busy(), "100 %: keine Umleitung");
+        m.set_volume("a.app", 0.5);
+        assert!(m.busy());
+        m.set_hidden("a.app", true);
+        assert!(m.busy(), "ausgeblendet, aber weiter leiser");
+        m.backend_mut().set_playing(10, false);
+        m.refresh();
+        assert!(!m.busy());
     }
 
     #[test]

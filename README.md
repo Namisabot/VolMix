@@ -58,6 +58,23 @@ sich die Auswahl auch nach einem Neustart. Auch „System“ lässt sich ausblen
   Die Regler zeigen die Farbe sofort, **OK** übernimmt sie. **Standard** holt das
   Lavendel zurück.
 
+## Automatische Updates
+
+Ab Version 0.6.0 sucht VolMix selbst nach neuen Versionen: eine Minute nach dem Start
+und danach alle 6 Stunden. Jedes Update ist signiert, und VolMix installiert nur
+Updates mit gültiger Signatur. Einstellen lässt sich das im ⋯-Menü unter
+„Aktualisierung“:
+
+- **Automatisch aktualisieren** (Standard: an): sucht und lädt neue Versionen von
+  selbst. Ist es aus, sucht VolMix nur, wenn du auf **Jetzt suchen** klickst.
+- **Sofort installieren** (erscheint nur bei automatischer Aktualisierung, Standard:
+  aus): Ist es an, installiert VolMix ein Update gleich und startet neu, sobald das
+  Fenster zu ist und keine leiser gestellte App gerade Ton abspielt. Ist es aus, lädt
+  VolMix das Update nur und fragt oben in der Bubble, ob es installiert werden soll.
+- **Auch Testversionen** (Standard: aus): bekommt zusätzlich die
+  [Testversionen](https://github.com/Namisabot/VolMix/releases/tag/snapshot), die nach
+  jeder Änderung entstehen.
+
 ## So funktioniert es (kurz)
 
 Steht eine App auf 100 % und ist nicht stumm, fasst VolMix sie gar nicht an.
@@ -67,8 +84,8 @@ Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder e
 
 Gespeicherte Lautstärken liegen in
 `~/Library/Application Support/VolMix/volumes.json`, ausgeblendete Apps in
-`hidden.json`, die Darstellung in `view.json` und weitere Einstellungen in
-`settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
+`hidden.json`, die Darstellung in `view.json`, die Update-Einstellungen in
+`update.json` und weitere Einstellungen in `settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
 (Systemeinstellungen → Allgemein → Anmeldeobjekte).
 
 ## Installieren
@@ -94,7 +111,8 @@ Terminal steht in der Anleitung beim Release.
 Wer den neuesten Stand ausprobieren will: Nach jeder Änderung erscheint automatisch eine
 [Testversion](https://github.com/Namisabot/VolMix/releases/tag/snapshot) (als
 „Pre-release“ markiert). Sie wird bei jeder Änderung ersetzt und zeigt im ⋯-Menü
-„Testversion“ und den Stand an.
+„Testversion“ und den Stand an. Mit dem Schalter **Auch Testversionen** kommen sie
+automatisch.
 
 ## Entwickeln
 

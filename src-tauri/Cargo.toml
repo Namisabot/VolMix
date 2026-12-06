@@ -18,3 +18,6 @@ volmix-audio = { path = "../volmix-audio" }
 volmix-core = { path = "../volmix-core" }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+# Updates über die Zertifikate von macOS (native-tls), ohne eigenen TLS-Baustein.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+tokio = { version = "1", features = ["time"] }

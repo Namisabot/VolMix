@@ -2,6 +2,7 @@
 
 mod glass;
 mod login;
+mod update;
 mod view;
 
 use std::panic::AssertUnwindSafe;
@@ -31,6 +32,8 @@ struct Snapshot {
     /// Ausgeblendete Apps (für das ⋯-Menü)
     hidden: Vec<HiddenApp>,
     error: Option<String>,
+    /// Stand der automatischen Updates
+    update: update::UpdateStatus,
 }
 
 /// Mixer sperren. Ist zuvor etwas schiefgegangen (Panik), wird trotzdem weitergearbeitet.
@@ -49,6 +52,21 @@ fn lock_for(m: &Mutex<Mixer>, max: Duration) -> Option<MutexGuard<'_, Mixer>> {
             Err(TryLockError::WouldBlock) => return None,
         }
     }
+}
+
+/// VolMix neu starten (nach einem Update): Umleitungen sauber entfernen, dann neu starten.
+pub fn restart_app(app: &AppHandle) {
+    let mixer = app.state::<AppState>().mixer.clone();
+    if let Some(mut m) = lock_for(&mixer, Duration::from_secs(2)) {
+        m.shutdown();
+    }
+    app.restart();
+}
+
+/// Spielt gerade eine leiser gestellte App Ton ab? (Dann lieber nicht neu starten.)
+pub fn audio_busy(app: &AppHandle) -> bool {
+    let mixer = app.state::<AppState>().mixer.clone();
+    lock_for(&mixer, Duration::from_secs(1)).is_none_or(|m| m.busy())
 }
 
 /// VolMix beenden: Umleitungen entfernen, Einstellungen speichern, dann schließen.
@@ -72,9 +90,34 @@ fn quit_app(app: &AppHandle) {
 // können kurz blockieren und sollen die Oberfläche nicht einfrieren.
 
 #[tauri::command]
-async fn get_state(state: State<'_, AppState>) -> Result<Snapshot, String> {
+async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Updates>) -> Result<Snapshot, String> {
+    let update = updates.status();
     let m = lock(&state.mixer);
-    Ok(Snapshot { output: m.output(), apps: m.apps(), hidden: m.hidden_apps(), error: m.error() })
+    Ok(Snapshot { output: m.output(), apps: m.apps(), hidden: m.hidden_apps(), error: m.error(), update })
+}
+
+/// Update-Einstellungen ändern (⋯-Menü > Aktualisierung).
+#[tauri::command]
+async fn set_update_prefs(
+    app: AppHandle,
+    auto: bool,
+    install_now: bool,
+    snapshots: bool,
+) -> Result<update::UpdateStatus, String> {
+    Ok(update::set_prefs(&app, volmix_core::update::UpdatePrefs { auto, install_now, snapshots }))
+}
+
+/// Knopf „Jetzt suchen“. Läuft im Hintergrund; den Stand zeigt `get_state`.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn(async move { update::check(&app, true).await });
+    Ok(())
+}
+
+/// Knopf „Installieren“ bzw. „Neu starten“.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install_pending(&app)
 }
 
 /// App aus der Liste aus- oder wieder einblenden. Ihre Lautstärke gilt weiter.
@@ -270,7 +313,8 @@ fn main() {
             // beendet sich VolMix sauber, statt ohne Grundlage weiterzulaufen.
             if last_check.elapsed() >= Duration::from_secs(3) {
                 last_check = Instant::now();
-                if exe.as_ref().is_some_and(|p| !p.exists()) {
+                // Während ein Update installiert wird, kann die Datei kurz fehlen.
+                if exe.as_ref().is_some_and(|p| !p.exists()) && !update::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) {
                     if let Some(mut m) = lock_for(&bg, Duration::from_secs(2)) {
                         m.shutdown();
                     }
@@ -284,6 +328,8 @@ fn main() {
     });
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Updates::load())
         .manage(AppState {
             mixer,
             last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
@@ -303,6 +349,9 @@ fn main() {
             set_glass,
             quit,
             build_label,
+            set_update_prefs,
+            check_update,
+            install_update,
             get_login_item,
             set_login_item,
             open_login_settings
@@ -313,6 +362,9 @@ fn main() {
 
             // Autostart beim Anmelden (Standard: an), im Hintergrund.
             std::thread::spawn(login::on_startup);
+
+            // Automatische Updates (eine Minute nach dem Start, dann alle 6 Stunden).
+            update::spawn_loop(app.handle().clone());
 
             let quit = MenuItem::with_id(app, "quit", "VolMix beenden", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;

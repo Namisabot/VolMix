@@ -53,6 +53,11 @@ impl Mixer {
         self.inner.error()
     }
 
+    /// Spielt gerade eine leiser gestellte App Ton ab?
+    pub fn busy(&self) -> bool {
+        self.inner.busy()
+    }
+
     pub fn set_volume(&mut self, key: &str, volume: f32) {
         objc2::rc::autoreleasepool(|_| self.inner.set_volume(key, volume));
     }
