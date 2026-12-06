@@ -156,6 +156,15 @@ input[type="range"]:disabled { opacity: 0.4; }
 .drawer-foot { font-size: 11px; color: var(--text-2); padding: 6px 8px 0; }
 .drawer-section { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 0.5px solid var(--rim); }
 .drawer-label { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 2px 8px 4px; }
+/* Aufklappbare Überschrift (z. B. „Ausgeblendete Apps“) */
+.drawer-label.fold {
+  display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
+  padding: 4px 8px; border-radius: 8px;
+}
+.drawer-label.fold:hover { background: var(--hover); color: var(--text); }
+.fold-count { font-weight: 400; }
+.fold-arrow { width: 12px; height: 12px; margin-left: auto; transition: transform 0.15s ease; }
+.drawer-label.fold[aria-expanded="true"] .fold-arrow { transform: rotate(90deg); }
 .drawer-item .item-icon img { width: 26px; height: 26px; border-radius: 6px; }
 .drawer-item.hidden-app .item-icon { background: none; }
 .drawer-item .item-action { width: 18px; height: 18px; flex: none; color: var(--text-2); }

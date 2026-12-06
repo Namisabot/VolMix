@@ -587,11 +587,21 @@ function paintRow(r) {
 const hiddenSection = document.getElementById("hiddenSection");
 const hiddenList = document.getElementById("hiddenList");
 let lastHidden = "";
+// Eingeklappt, bis man auf die Überschrift klickt (bleibt so, solange VolMix läuft).
+const hiddenToggle = document.getElementById("hiddenToggle");
+const hiddenCount = document.getElementById("hiddenCount");
+hiddenToggle.addEventListener("click", () => {
+  const open = hiddenList.hidden;
+  hiddenList.hidden = !open;
+  hiddenToggle.setAttribute("aria-expanded", String(open));
+  fitWindow(false);
+});
 function paintHidden(apps) {
   const key = JSON.stringify(apps.map((a) => [a.key, a.name, a.icon ? 1 : 0]));
   if (key === lastHidden) return;
   lastHidden = key;
   hiddenSection.hidden = apps.length === 0;
+  hiddenCount.textContent = apps.length ? String(apps.length) : "";
   hiddenList.replaceChildren(
     ...apps.map((a) => {
       const b = document.createElement("button");

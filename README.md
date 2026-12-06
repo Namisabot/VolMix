@@ -40,9 +40,9 @@ You can hide apps you don't want to control:
 
 - **Hide:** in the app's bubble, click the small crossed-out eye next to the
   percentage. The app disappears from the list right away.
-- **Show again:** click **⋯** in the Sound bubble. Under "Ausgeblendete Apps"
-  (hidden apps) you find every hidden app, also ones that are not running right now.
-  Click an app to bring it back.
+- **Show again:** click **⋯** in the Sound bubble, then click "Ausgeblendete Apps"
+  (hidden apps) to expand the list. It shows every hidden app, also ones that are not
+  running right now. Click an app to bring it back.
 
 A hidden app keeps its volume and its mute setting. VolMix remembers your choice,
 also after a restart. "System" can be hidden as well.
