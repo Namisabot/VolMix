@@ -1,0 +1,57 @@
+# Zufallstests (Fuzzing) für volmix-core. Brauchen Rust „nightly“ und cargo-fuzz:
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run mixer_events -- -max_total_time=60
+[package]
+name = "volmix-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+volmix-core = { path = "../volmix-core", features = ["testing"] }
+
+# Eigener Arbeitsbereich, damit das Hauptprojekt nicht nightly braucht.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "settings_file"
+path = "fuzz_targets/settings_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audio_render"
+path = "fuzz_targets/audio_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "device_data"
+path = "fuzz_targets/device_data.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_grouping"
+path = "fuzz_targets/app_grouping.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mixer_events"
+path = "fuzz_targets/mixer_events.rs"
+test = false
+doc = false
+bench = false

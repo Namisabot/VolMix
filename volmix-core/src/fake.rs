@@ -1,0 +1,885 @@
+//! Simulierte Umgebung: Apps, Ton-Prozesse, Ausgabegeräte und Umleitungen, ganz ohne
+//! macOS. Benutzt von den Unit-Tests, dem Dauertest (Soak) und den Zufallstests (Fuzz).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::dsp::{self, Route, RAMP_STEP};
+use crate::grouping::{self, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
+use crate::mixer::{Backend, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
+use crate::setting::{self, Setting, Store};
+use crate::{abl, device, instance};
+
+pub const OWN_PID: i32 = 1;
+pub const OWN_BUNDLE: &str = "com.namisabot.volmix";
+
+#[derive(Debug, Clone)]
+pub struct FakeApp {
+    pub pid: i32,
+    pub bundle_id: Option<String>,
+    pub regular: bool,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeProc {
+    pub object_id: u32,
+    pub pid: i32,
+    /// Die App, zu der der Prozess gehört.
+    pub responsible: i32,
+    pub bundle_id: String,
+    pub playing: bool,
+}
+
+/// Eine simulierte Umleitung. Zählt beim Abbauen herunter, damit Tests Lecks finden.
+#[derive(Debug)]
+pub struct FakeTap {
+    objects: Vec<u32>,
+    output_uid: String,
+    gain: AtomicU32,
+    live: Arc<AtomicUsize>,
+}
+
+impl FakeTap {
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+}
+
+impl TapHandle for FakeTap {
+    fn objects(&self) -> &[u32] {
+        &self.objects
+    }
+    fn output_uid(&self) -> &str {
+        &self.output_uid
+    }
+    fn set_gain(&self, gain: f32) {
+        self.gain.store(gain.to_bits(), Ordering::Relaxed);
+    }
+}
+
+impl Drop for FakeTap {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub struct FakeBackend {
+    pub apps: Vec<FakeApp>,
+    pub procs: Vec<FakeProc>,
+    pub output_uid: String,
+    /// Schlüssel, für die das Bauen einer Umleitung fehlschlägt.
+    pub failing: HashSet<String>,
+    /// Alle Umleitungen schlagen fehl (z. B. fehlende Erlaubnis).
+    pub fail_all: bool,
+    attempts: HashMap<String, u32>,
+    live: Arc<AtomicUsize>,
+    start: Instant,
+    elapsed: Duration,
+    next_object: u32,
+}
+
+impl Default for FakeBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeBackend {
+    pub fn new() -> Self {
+        Self {
+            apps: Vec::new(),
+            procs: Vec::new(),
+            output_uid: "Lautsprecher".into(),
+            failing: HashSet::new(),
+            fail_all: false,
+            attempts: HashMap::new(),
+            live: Arc::new(AtomicUsize::new(0)),
+            start: Instant::now(),
+            elapsed: Duration::ZERO,
+            next_object: 1000,
+        }
+    }
+
+    /// Simulierte Zeit vergeht.
+    pub fn advance(&mut self, d: Duration) {
+        self.elapsed += d;
+    }
+
+    pub fn add_app(&mut self, pid: i32, bundle: Option<&str>, regular: bool, name: &str) {
+        self.apps.retain(|a| a.pid != pid);
+        self.apps.push(FakeApp { pid, bundle_id: bundle.map(str::to_string), regular, name: name.to_string() });
+    }
+
+    /// Neuer Ton-Prozess `pid`, der zur App `responsible` gehört. Gibt seine Objekt-ID zurück.
+    pub fn add_proc(&mut self, pid: i32, responsible: i32, bundle: &str, playing: bool) -> u32 {
+        self.next_object += 1;
+        let object_id = self.next_object;
+        self.procs.push(FakeProc { object_id, pid, responsible, bundle_id: bundle.to_string(), playing });
+        object_id
+    }
+
+    /// App beendet: sie und alle ihre Prozesse verschwinden.
+    pub fn remove_app(&mut self, pid: i32) {
+        self.apps.retain(|a| a.pid != pid);
+        self.remove_procs_of(pid);
+    }
+
+    pub fn remove_procs_of(&mut self, responsible: i32) {
+        self.procs.retain(|p| p.responsible != responsible && p.pid != responsible);
+    }
+
+    pub fn set_playing(&mut self, responsible: i32, playing: bool) {
+        for p in self.procs.iter_mut().filter(|p| p.responsible == responsible) {
+            p.playing = playing;
+        }
+    }
+
+    /// Wie viele Umleitungen gerade existieren (gebaut und nicht abgebaut).
+    pub fn live_taps(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    pub fn attempts_for(&self, key: &str) -> u32 {
+        self.attempts.get(key).copied().unwrap_or(0)
+    }
+
+    pub fn total_attempts(&self) -> u32 {
+        self.attempts.values().sum()
+    }
+}
+
+impl ProcEnv for FakeBackend {
+    fn responsible_pid(&self, pid: i32) -> i32 {
+        self.procs.iter().find(|p| p.pid == pid).map_or(-1, |p| p.responsible)
+    }
+    fn app_meta(&self, pid: i32) -> Option<AppMeta> {
+        self.apps.iter().find(|a| a.pid == pid).map(|a| AppMeta { bundle_id: a.bundle_id.clone(), regular: a.regular })
+    }
+}
+
+impl Backend for FakeBackend {
+    type Tap = FakeTap;
+
+    fn processes(&mut self) -> Vec<ProcInfo> {
+        self.procs
+            .iter()
+            .map(|p| ProcInfo {
+                object_id: p.object_id,
+                pid: p.pid,
+                bundle_id: p.bundle_id.clone(),
+                running_output: p.playing,
+            })
+            .collect()
+    }
+
+    fn regular_apps(&mut self) -> Vec<(Option<String>, i32)> {
+        self.apps.iter().filter(|a| a.regular).map(|a| (a.bundle_id.clone(), a.pid)).collect()
+    }
+
+    fn default_output_uid(&mut self) -> String {
+        self.output_uid.clone()
+    }
+
+    fn app_name(&mut self, pid: i32) -> Option<String> {
+        self.apps.iter().find(|a| a.pid == pid).map(|a| a.name.clone()).filter(|n| !n.is_empty())
+    }
+
+    fn app_icon(&mut self, pid: i32) -> Option<String> {
+        self.apps.iter().any(|a| a.pid == pid).then(|| format!("icon:{pid}"))
+    }
+
+    fn system_icon(&mut self) -> Option<String> {
+        Some("system-icon".into())
+    }
+
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32) -> Result<FakeTap, String> {
+        *self.attempts.entry(key.to_string()).or_default() += 1;
+        if self.fail_all || self.failing.contains(key) {
+            return Err("Absicht: Test-Fehler".into());
+        }
+        self.live.fetch_add(1, Ordering::SeqCst);
+        Ok(FakeTap {
+            objects: objects.to_vec(),
+            output_uid: self.output_uid.clone(),
+            gain: AtomicU32::new(gain.to_bits()),
+            live: self.live.clone(),
+        })
+    }
+
+    fn now(&self) -> Instant {
+        self.start + self.elapsed
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// Simulierter Betrieb: zufällige Ereignisse und Prüfungen nach jedem Schritt
+// ---------------------------------------------------------------------------------
+
+/// Ein Schritt im simulierten Betrieb. Die Zahl ist der „Platz“ einer App.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Op {
+    Launch(u8),
+    Quit(u8),
+    /// Neuer Ton-Prozess (Helfer) der App
+    StartAudio(u8),
+    /// Alle Ton-Prozesse der App enden
+    StopAudio(u8),
+    Playing(u8, bool),
+    /// Lautstärke in Prozent (Werte über 100 prüfen die Begrenzung)
+    Volume(u8, u8),
+    Mute(u8, bool),
+    Hide(u8, bool),
+    /// Anderes Ausgabegerät
+    Output(u8),
+    /// Umleitungen dieser App schlagen fehl bzw. klappen wieder
+    Break(u8, bool),
+    BreakAll(bool),
+    /// Zeit vergeht (Sekunden), dann ein Durchgang
+    Tick(u8),
+}
+
+impl Op {
+    /// Aus drei beliebigen Bytes (für Zufallstests).
+    pub fn decode(tag: u8, a: u8, b: u8) -> Op {
+        let on = b & 1 == 1;
+        match tag % 12 {
+            0 => Op::Launch(a),
+            1 => Op::Quit(a),
+            2 => Op::StartAudio(a),
+            3 => Op::StopAudio(a),
+            4 => Op::Playing(a, on),
+            5 => Op::Volume(a, b),
+            6 => Op::Mute(a, on),
+            7 => Op::Hide(a, on),
+            8 => Op::Output(a),
+            9 => Op::Break(a, on),
+            10 => Op::BreakAll(on),
+            _ => Op::Tick(b),
+        }
+    }
+}
+
+/// Liest Schritte aus beliebigen Bytes (je drei Bytes ein Schritt).
+pub fn ops_from_bytes(data: &[u8]) -> impl Iterator<Item = Op> + '_ {
+    data.chunks_exact(3).map(|c| Op::decode(c[0], c[1], c[2]))
+}
+
+/// Einfacher, reproduzierbarer Zufallsgenerator (xorshift64*).
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self((seed ^ 0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    pub fn op(&mut self) -> Op {
+        let x = self.next_u64();
+        Op::decode(x as u8, (x >> 8) as u8, (x >> 16) as u8)
+    }
+
+    pub fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next_u64() as u8).collect()
+    }
+}
+
+/// Liest Werte aus beliebigen Bytes; sind sie aufgebraucht, kommt 0.
+pub struct ByteReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> ByteReader<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+
+    pub fn u8(&mut self) -> u8 {
+        let b = self.data.get(self.pos).copied().unwrap_or(0);
+        self.pos += 1;
+        b
+    }
+
+    /// Zahl von 0 bis `n - 1` (0, wenn `n` 0 ist).
+    pub fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { self.u8() as usize % n }
+    }
+
+    pub fn bool(&mut self) -> bool {
+        self.u8() & 1 == 1
+    }
+
+    /// Beliebiger f32-Wert, auch NaN, unendlich oder winzig.
+    pub fn f32(&mut self) -> f32 {
+        f32::from_bits(u32::from_le_bytes([self.u8(), self.u8(), self.u8(), self.u8()]))
+    }
+}
+
+/// Die simulierte Welt: ein Mixer mit Apps auf festen „Plätzen“, dazu VolMix selbst,
+/// eine alte VolMix-Kopie und ein Systemdienst (die nie als eigene App erscheinen dürfen).
+pub struct World {
+    pub mixer: Mixer<FakeBackend>,
+    slots: u8,
+    running: Vec<bool>,
+    next_helper: i32,
+}
+
+impl World {
+    pub fn new(slots: u8) -> Self {
+        let slots = slots.clamp(1, 32);
+        let mut b = FakeBackend::new();
+        b.add_app(OWN_PID, Some(OWN_BUNDLE), false, "VolMix");
+        b.add_proc(OWN_PID, OWN_PID, OWN_BUNDLE, true);
+        b.add_app(2, Some(OWN_BUNDLE), false, "VolMix (alte Kopie)");
+        b.add_proc(2, 2, OWN_BUNDLE, true);
+        b.add_proc(3, 3, "com.apple.systemsoundserverd", false);
+        let mixer = Mixer::new(b, Store::open(None), OWN_PID, OWN_BUNDLE);
+        Self { mixer, slots, running: vec![false; slots as usize], next_helper: 50_000 }
+    }
+
+    fn slot(&self, s: u8) -> u8 {
+        s % self.slots
+    }
+
+    fn pid(slot: u8) -> i32 {
+        100 + slot as i32
+    }
+
+    /// Platz 0: Finder (gehört zu „System“), 1: Apple-Dienst ohne Dock-Symbol,
+    /// 2: Menüleisten-App, jeder fünfte ohne Bundle-ID, sonst normale Apps.
+    fn bundle(slot: u8) -> Option<String> {
+        match slot {
+            0 => Some("com.apple.finder".into()),
+            1 => Some("com.apple.loginwindow".into()),
+            s if s % 5 == 4 => None,
+            s => Some(format!("app.slot{s}")),
+        }
+    }
+
+    fn regular(slot: u8) -> bool {
+        slot != 1 && slot != 2
+    }
+
+    /// Der Schlüssel, unter dem die App im Mixer steht.
+    pub fn key(slot: u8) -> String {
+        match (slot, Self::bundle(slot)) {
+            (0 | 1, _) => SYSTEM_KEY.to_string(),
+            (_, Some(b)) => b,
+            (s, None) => format!("pid:{}", Self::pid(s)),
+        }
+    }
+
+    pub fn apply(&mut self, op: Op) -> Result<(), String> {
+        match op {
+            Op::Launch(s) => {
+                let s = self.slot(s);
+                if !self.running[s as usize] {
+                    let bundle = Self::bundle(s);
+                    let name = format!("App {s}");
+                    self.mixer.backend_mut().add_app(Self::pid(s), bundle.as_deref(), Self::regular(s), &name);
+                    self.running[s as usize] = true;
+                }
+            }
+            Op::Quit(s) => {
+                let s = self.slot(s);
+                self.mixer.backend_mut().remove_app(Self::pid(s));
+                self.running[s as usize] = false;
+            }
+            Op::StartAudio(s) => {
+                let s = self.slot(s);
+                if self.running[s as usize] {
+                    self.next_helper += 1;
+                    let helper = self.next_helper;
+                    let bundle = Self::bundle(s).map(|b| format!("{b}.helper")).unwrap_or_default();
+                    self.mixer.backend_mut().add_proc(helper, Self::pid(s), &bundle, true);
+                }
+            }
+            Op::StopAudio(s) => {
+                let s = self.slot(s);
+                self.mixer.backend_mut().remove_procs_of(Self::pid(s));
+            }
+            Op::Playing(s, on) => {
+                let s = self.slot(s);
+                self.mixer.backend_mut().set_playing(Self::pid(s), on);
+            }
+            Op::Volume(s, v) => {
+                let key = Self::key(self.slot(s));
+                self.mixer.set_volume(&key, v as f32 / 100.0);
+            }
+            Op::Mute(s, on) => {
+                let key = Self::key(self.slot(s));
+                self.mixer.set_muted(&key, on);
+            }
+            Op::Hide(s, on) => {
+                let key = Self::key(self.slot(s));
+                self.mixer.set_hidden(&key, on);
+            }
+            Op::Output(d) => self.mixer.backend_mut().output_uid = format!("Gerät {}", d % 3),
+            Op::Break(s, on) => {
+                let key = Self::key(self.slot(s));
+                let failing = &mut self.mixer.backend_mut().failing;
+                if on {
+                    failing.insert(key);
+                } else {
+                    failing.remove(&key);
+                }
+            }
+            Op::BreakAll(on) => self.mixer.backend_mut().fail_all = on,
+            Op::Tick(secs) => {
+                let before = self.mixer.backend().total_attempts();
+                self.mixer.backend_mut().advance(Duration::from_secs(secs.clamp(1, 60) as u64));
+                self.mixer.refresh();
+                let new = self.mixer.backend().total_attempts() - before;
+                if new as usize > MAX_NEW_TAPS_PER_REFRESH {
+                    return Err(format!("{new} neue Umleitungen in einem Durchgang"));
+                }
+                self.check_fresh()?;
+            }
+        }
+        self.check()
+    }
+
+    /// Was immer gelten muss.
+    pub fn check(&self) -> Result<(), String> {
+        let m = &self.mixer;
+        let b = m.backend();
+        if b.live_taps() != m.tap_count() {
+            return Err(format!("Leck: {} Umleitungen leben, Mixer kennt {}", b.live_taps(), m.tap_count()));
+        }
+        let apps = m.apps();
+        let mut keys = HashSet::new();
+        for (i, a) in apps.iter().enumerate() {
+            if a.key == OWN_BUNDLE || a.name.starts_with("VolMix") {
+                return Err("VolMix steht selbst in der Liste".into());
+            }
+            if !keys.insert(a.key.clone()) {
+                return Err(format!("{} doppelt in der Liste", a.key));
+            }
+            if a.key == SYSTEM_KEY && i != 0 {
+                return Err("„System“ steht nicht oben".into());
+            }
+            if m.store().is_hidden(&a.key) {
+                return Err(format!("{} ist ausgeblendet, steht aber in der Liste", a.key));
+            }
+            if !(0.0..=1.0).contains(&a.volume) {
+                return Err(format!("{}: Lautstärke {} außerhalb 0..1", a.key, a.volume));
+            }
+        }
+        for g in m.groups() {
+            if let Some(t) = m.tap(&g.key) {
+                let s = m.store().get(&g.key);
+                if s.is_neutral() || g.objects.is_empty() {
+                    return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
+                }
+                if (t.gain() - s.gain()).abs() > 1e-6 {
+                    return Err(format!("{}: Verstärkung {} statt {}", g.key, t.gain(), s.gain()));
+                }
+            }
+        }
+        if m.memory_footprint() > m.groups().len() + 1 {
+            return Err(format!("Merklisten wachsen: {} bei {} Apps", m.memory_footprint(), m.groups().len()));
+        }
+        Ok(())
+    }
+
+    /// Was direkt nach einem Durchgang gelten muss: Umleitungen passen zum aktuellen Stand.
+    pub fn check_fresh(&self) -> Result<(), String> {
+        let m = &self.mixer;
+        for g in m.groups() {
+            if let Some(t) = m.tap(&g.key) {
+                if t.objects() != g.objects.as_slice() {
+                    return Err(format!("{}: Umleitung zeigt auf alte Prozesse", g.key));
+                }
+                if t.output_uid() != m.backend().output_uid {
+                    return Err(format!("{}: Umleitung auf altes Ausgabegerät", g.key));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ruhephase ohne Fehler: Danach muss jede App, die eine Umleitung braucht, eine haben.
+    pub fn settle(&mut self) -> Result<(), String> {
+        self.mixer.backend_mut().fail_all = false;
+        self.mixer.backend_mut().failing.clear();
+        for _ in 0..45 {
+            self.apply(Op::Tick(1))?;
+        }
+        let m = &self.mixer;
+        for g in m.groups() {
+            if !m.store().get(&g.key).is_neutral() && !g.objects.is_empty() && m.tap(&g.key).is_none() {
+                return Err(format!("{}: keine Umleitung nach der Ruhephase", g.key));
+            }
+        }
+        Ok(())
+    }
+
+    /// Dauerfehler (z. B. keine Erlaubnis): In 120 Sekunden darf VolMix es pro App nur
+    /// wenige Male versuchen (ohne Pausen wären es 120 Versuche).
+    pub fn check_backoff(&mut self) -> Result<(), String> {
+        self.mixer.backend_mut().fail_all = true;
+        let keys: Vec<String> = self.mixer.groups().iter().map(|g| g.key.clone()).collect();
+        let before: Vec<u32> = keys.iter().map(|k| self.mixer.backend().attempts_for(k)).collect();
+        for _ in 0..120 {
+            self.apply(Op::Tick(1))?;
+        }
+        for (k, b) in keys.iter().zip(before) {
+            let n = self.mixer.backend().attempts_for(k) - b;
+            if n > 8 {
+                return Err(format!("{k}: {n} Versuche in 120 s trotz Dauerfehler"));
+            }
+        }
+        self.mixer.backend_mut().fail_all = false;
+        Ok(())
+    }
+}
+
+/// Ein Testfall für die Tonverarbeitung aus beliebigen Bytes: beliebige Pufferformen,
+/// Kanalnummern und Werte (auch NaN). Prüft, dass nichts abstürzt, nur gültige Werte
+/// herauskommen, nichts lauter wird als das Original und die Rampe sanft bleibt.
+pub fn check_render(r: &mut ByteReader) -> Result<(), String> {
+    let mut inputs: Vec<(Vec<f32>, usize)> = Vec::new();
+    for _ in 0..r.below(4) {
+        let channels = r.below(5);
+        let len = channels * r.below(70) + r.below(2);
+        inputs.push(((0..len).map(|_| r.f32()).collect(), channels));
+    }
+    let mut outputs: Vec<(Vec<f32>, usize)> = Vec::new();
+    for _ in 0..r.below(4) {
+        let channels = r.below(5);
+        let len = channels * r.below(70) + r.below(2);
+        outputs.push((vec![f32::NAN; len], channels));
+    }
+    let skip_in = r.below(6);
+    let route = Route { out_l: r.below(8), out_r: r.below(8) };
+    let (start, target) = (r.f32(), r.f32());
+
+    let loudest = inputs.iter().flat_map(|(d, _)| d.iter()).filter(|x| x.is_finite()).fold(0f32, |m, x| m.max(x.abs()));
+    let max_frames = outputs.iter().filter(|(_, c)| *c > 0).map(|(d, c)| d.len() / c).max().unwrap_or(0);
+
+    let end = dsp::render_all(
+        inputs.iter().map(|(d, c)| (d.as_slice(), *c)),
+        outputs.iter_mut().map(|(d, c)| (d.as_mut_slice(), *c)),
+        skip_in,
+        route,
+        start,
+        target,
+    );
+    if !(0.0..=1.0).contains(&end) {
+        return Err(format!("Verstärkung {end} außerhalb 0..1"));
+    }
+    if (end - dsp::sane(start)).abs() > max_frames as f32 * RAMP_STEP + 1e-4 {
+        return Err(format!("Rampe springt: {} -> {end} in {max_frames} Frames", dsp::sane(start)));
+    }
+    for (d, _) in &outputs {
+        if let Some(x) = d.iter().find(|x| !x.is_finite() || x.abs() > loudest) {
+            return Err(format!("Ausgabe {x} ungültig oder lauter als das Original ({loudest})"));
+        }
+    }
+    Ok(())
+}
+
+/// Gespeicherte Dateien aus beliebigen Bytes: Lesen darf nie abstürzen, nur gültige
+/// Werte liefern, und Speichern + Lesen ergibt wieder dasselbe.
+pub fn check_settings(data: &[u8]) -> Result<(), String> {
+    // 1. Die Bytes direkt als Datei.
+    for (key, s) in setting::parse(data) {
+        if !(0.0..=1.0).contains(&s.volume) || s.is_neutral() {
+            return Err(format!("{key:?}: ungültiger oder überflüssiger Eintrag {s:?}"));
+        }
+    }
+    for (key, name) in setting::parse_hidden(data) {
+        if key.is_empty() || name.is_empty() {
+            return Err(format!("ausgeblendete App ohne Schlüssel oder Namen: {key:?} {name:?}"));
+        }
+    }
+
+    // 2. Eine Datei mit vielen Sonderfällen bauen (kaputte Werte, fremde Felder, leere
+    //    Namen), lesen, speichern und wieder lesen.
+    let mut r = ByteReader::new(data);
+    let mut file = serde_json::Map::new();
+    let mut hidden_file = serde_json::Map::new();
+    for _ in 0..r.below(24) {
+        let key: String = (0..r.below(6)).map(|_| char::from(b'a' + r.u8() % 26)).collect();
+        let value = match r.u8() % 6 {
+            0 => serde_json::json!({ "volume": r.f32() as f64, "muted": r.bool() }),
+            1 => serde_json::json!({ "volume": (r.u8() as f64) / 200.0, "muted": r.bool(), "extra": 1 }),
+            2 => serde_json::json!({ "volume": "laut" }),
+            3 => serde_json::json!({ "muted": true }),
+            4 => serde_json::Value::Null,
+            _ => serde_json::json!([r.u8()]),
+        };
+        file.insert(key.clone(), value);
+        let name = match r.u8() % 3 {
+            0 => serde_json::Value::String(String::new()),
+            1 => serde_json::Value::from(r.u8()),
+            _ => serde_json::Value::String(format!("App {}", r.u8())),
+        };
+        hidden_file.insert(key, name);
+    }
+    let bytes = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
+    let parsed = setting::parse(&bytes);
+    let mut store = Store::open(None);
+    for (key, s) in &parsed {
+        store.set(key, *s);
+    }
+    let again = setting::parse(&store.to_json());
+    if again.len() != parsed.len() {
+        return Err(format!("{} Einträge gespeichert, {} wieder gelesen", parsed.len(), again.len()));
+    }
+    for (key, s) in &parsed {
+        let back: Setting = again.get(key).copied().ok_or_else(|| format!("{key:?} verloren"))?;
+        if back.muted != s.muted || (back.volume - s.volume).abs() > 1e-6 {
+            return Err(format!("{key:?}: {s:?} gespeichert, {back:?} gelesen"));
+        }
+    }
+
+    let hidden_bytes = serde_json::to_vec(&hidden_file).map_err(|e| e.to_string())?;
+    let hidden = setting::parse_hidden(&hidden_bytes);
+    for (key, name) in &hidden {
+        store.set_hidden(key, name, true);
+    }
+    if setting::parse_hidden(&store.hidden_json()) != hidden {
+        return Err("ausgeblendete Apps nach Speichern verändert".into());
+    }
+    Ok(())
+}
+
+/// Gruppierung aus beliebigen Bytes: Prozesse, Zuständigkeiten und Apps zufällig.
+pub fn check_grouping(r: &mut ByteReader) -> Result<(), String> {
+    const BUNDLES: [&str; 10] = [
+        "",
+        "com.apple.audio.coreaudiod",
+        "com.apple.finder",
+        "com.apple.ActivityMonitor",
+        "com.apple.loginwindow",
+        OWN_BUNDLE,
+        "app.a",
+        "app.a.helper",
+        "app.b",
+        SYSTEM_KEY,
+    ];
+    let own = Own { pid: OWN_PID, bundle_id: OWN_BUNDLE };
+    let mut b = FakeBackend::new();
+    let mut procs = Vec::new();
+    for _ in 0..r.below(40) {
+        procs.push(ProcInfo {
+            object_id: r.u8() as u32,
+            pid: r.below(10) as i32 - 1,
+            bundle_id: BUNDLES[r.below(BUNDLES.len())].to_string(),
+            running_output: r.bool(),
+        });
+    }
+    for pid in -1..9 {
+        if r.bool() {
+            b.procs.push(FakeProc {
+                object_id: 0,
+                pid,
+                responsible: r.below(10) as i32 - 1,
+                bundle_id: String::new(),
+                playing: false,
+            });
+        }
+        if r.bool() {
+            let bundle = BUNDLES[r.below(BUNDLES.len())];
+            b.add_app(pid, (!bundle.is_empty()).then_some(bundle), r.bool(), "");
+        }
+    }
+
+    let groups = grouping::group_by_app(&procs, &b, own);
+    let mut keys = HashSet::new();
+    for g in &groups {
+        if !keys.insert(g.key.clone()) {
+            return Err(format!("{} doppelt", g.key));
+        }
+        if g.key == OWN_BUNDLE || g.main_pid == OWN_PID || g.key.is_empty() {
+            return Err(format!("VolMix oder leerer Schlüssel in der Liste: {g:?}"));
+        }
+        if grouping::SYSTEM_APPS.contains(&g.key.as_str()) {
+            return Err(format!("{} gehört zu „System“", g.key));
+        }
+        if g.objects.is_empty() || g.objects.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(format!("{}: Ton-Objekte leer, unsortiert oder doppelt", g.key));
+        }
+    }
+
+    let apps: Vec<(Option<String>, i32)> = (0..r.below(12))
+        .map(|_| {
+            let bundle = BUNDLES[r.below(BUNDLES.len())];
+            ((!bundle.is_empty()).then(|| bundle.to_string()), r.below(10) as i32 - 1)
+        })
+        .collect();
+    let regular = grouping::regular_keys(&apps, own);
+    let mut seen = HashSet::new();
+    for (key, pid) in &regular {
+        if *pid <= 0 || *pid == OWN_PID || key == OWN_BUNDLE || !seen.insert(key.clone()) {
+            return Err(format!("ungültige geöffnete App {key} ({pid})"));
+        }
+    }
+    let all = grouping::with_regular_apps(groups.clone(), &regular);
+    if all[..groups.len()] != groups[..] {
+        return Err("vorhandene Einträge verändert".into());
+    }
+    let mut all_keys = HashSet::new();
+    if !all.iter().all(|g| all_keys.insert(g.key.clone())) {
+        return Err("Eintrag doppelt nach dem Ergänzen geöffneter Apps".into());
+    }
+    if regular.iter().any(|(k, _)| !all_keys.contains(k)) {
+        return Err("geöffnete App fehlt".into());
+    }
+    Ok(())
+}
+
+/// Rohdaten von Core Audio und macOS aus beliebigen Bytes.
+pub fn check_device_data(data: &[u8]) -> Result<(), String> {
+    let n = abl::channel_count(data);
+    if n > 0 && data.len() < abl::FIRST_BUFFER + 4 {
+        return Err(format!("{n} Kanäle aus {} Bytes", data.len()));
+    }
+
+    let mut r = ByteReader::new(data);
+    let status = i32::from_be_bytes([r.u8(), r.u8(), r.u8(), r.u8()]);
+    let text = device::status_text(status);
+    if text.is_empty() || !(text.starts_with('\'') || text.parse::<i32>() == Ok(status)) {
+        return Err(format!("Fehlertext {text:?} für {status}"));
+    }
+    let (l, rr) = (r.bool().then(|| r.f32()), r.bool().then(|| r.f32()));
+    if device::combine(l, rr).is_some() != (l.is_some() || rr.is_some()) {
+        return Err("Gesamtlautstärke fehlt".into());
+    }
+    let _ = device::kind(u32::from_be_bytes([r.u8(), r.u8(), r.u8(), r.u8()]));
+
+    let me = r.below(5) as i32 - 1;
+    let mine = r.bool().then(|| r.below(4) as f64);
+    let others: Vec<(i32, Option<f64>)> =
+        (0..r.below(8)).map(|_| (r.below(6) as i32 - 1, r.bool().then(|| r.below(4) as f64))).collect();
+    for pid in instance::older_instances(me, mine, &others) {
+        if pid == me || pid <= 0 || !others.iter().any(|(p, _)| *p == pid) {
+            return Err(format!("würde PID {pid} beenden"));
+        }
+    }
+    Ok(())
+}
+
+/// Simulierter Betrieb aus beliebigen Bytes: erstes Byte = Anzahl Plätze, Rest = Schritte.
+pub fn check_world(data: &[u8]) -> Result<(), String> {
+    let (first, rest) = data.split_first().unwrap_or((&8, &[]));
+    let mut w = World::new(*first % 24);
+    for (i, op) in ops_from_bytes(rest).enumerate() {
+        w.apply(op).map_err(|e| format!("Schritt {i}, {op:?}: {e}"))?;
+    }
+    w.settle()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_from_random_bytes() {
+        let mut rng = Rng::new(9);
+        for n in [0usize, 3, 4, 7, 8, 12, 24, 40, 300, 2000] {
+            for _ in 0..60 {
+                let bytes = rng.bytes(n);
+                check_settings(&bytes).unwrap();
+                check_grouping(&mut ByteReader::new(&bytes)).unwrap();
+                check_device_data(&bytes).unwrap();
+                check_world(&bytes).unwrap();
+            }
+        }
+        check_settings(br#"{"a":{"volume":0.5,"muted":false},"b":{"volume":1,"muted":true}}"#).unwrap();
+        check_settings(br#"{"spotify":"Spotify","":"leer","x":3}"#).unwrap();
+        check_device_data(&[0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0]).unwrap();
+        check_device_data(b"who?").unwrap();
+    }
+
+    #[test]
+    fn decode_covers_all_ops() {
+        let ops: Vec<Op> = (0..12u8).map(|t| Op::decode(t, 3, 1)).collect();
+        assert_eq!(ops[0], Op::Launch(3));
+        assert_eq!(ops[4], Op::Playing(3, true));
+        assert_eq!(ops[5], Op::Volume(3, 1));
+        assert_eq!(ops[11], Op::Tick(1));
+        assert_eq!(ops_from_bytes(&[1, 2, 3, 4, 5, 6, 7]).count(), 2);
+    }
+
+    #[test]
+    fn rng_and_reader() {
+        let mut a = Rng::new(7);
+        let mut b = Rng::new(7);
+        assert_eq!(a.next_u64(), b.next_u64());
+        assert_eq!(a.bytes(5).len(), 5);
+        let mut r = ByteReader::new(&[5, 1, 0, 0, 128, 63]);
+        assert_eq!(r.below(3), 2);
+        assert!(r.bool());
+        assert_eq!(r.f32(), 1.0);
+        assert_eq!(r.below(0), 0);
+        assert_eq!(r.u8(), 0); // aufgebraucht
+    }
+
+    #[test]
+    fn short_soak_keeps_all_rules() {
+        for seed in 0..6u64 {
+            let mut w = World::new(12);
+            let mut rng = Rng::new(seed);
+            for i in 0..1500 {
+                let op = rng.op();
+                w.apply(op).unwrap_or_else(|e| panic!("Seed {seed}, Schritt {i}, {op:?}: {e}"));
+            }
+            w.settle().unwrap_or_else(|e| panic!("Seed {seed}: {e}"));
+            w.check_backoff().unwrap_or_else(|e| panic!("Seed {seed}: {e}"));
+        }
+    }
+
+    #[test]
+    fn world_basics() {
+        assert_eq!(World::key(0), SYSTEM_KEY);
+        assert_eq!(World::key(1), SYSTEM_KEY);
+        assert_eq!(World::key(4), "pid:104");
+        assert_eq!(World::key(3), "app.slot3");
+        assert_eq!(World::new(0).slots, 1); // mindestens ein Platz
+
+        let mut w = World::new(4);
+        for op in [Op::Launch(3), Op::StartAudio(3), Op::Volume(3, 50), Op::Tick(1), Op::Output(1), Op::Tick(1)] {
+            w.apply(op).unwrap();
+        }
+        assert_eq!(w.mixer.tap_count(), 1);
+        assert_eq!(w.mixer.tap("app.slot3").unwrap().output_uid(), "Gerät 1");
+        w.apply(Op::Quit(3)).unwrap();
+        w.apply(Op::Tick(1)).unwrap();
+        assert_eq!(w.mixer.tap_count(), 0);
+
+        // „System“ behält seine Umleitung, solange ein Systemdienst Ton-Prozesse hat,
+        // auch wenn der Finder beendet wird.
+        for op in [Op::Launch(0), Op::Volume(0, 30), Op::Tick(1), Op::Quit(0), Op::Tick(1)] {
+            w.apply(op).unwrap();
+        }
+        assert!(w.mixer.tap(SYSTEM_KEY).is_some());
+        w.apply(Op::Hide(0, true)).unwrap();
+        assert!(w.mixer.apps().iter().all(|a| a.key != SYSTEM_KEY));
+    }
+
+    #[test]
+    fn render_cases_from_random_bytes() {
+        let mut rng = Rng::new(42);
+        for _ in 0..3000 {
+            let bytes = rng.bytes(600);
+            check_render(&mut ByteReader::new(&bytes)).unwrap();
+        }
+        // Gezielter Fall: Stereo-Puffer mit Rampe.
+        let mut bytes = vec![1, 2, 20, 0, 1, 2, 20, 0, 0, 0, 1];
+        bytes.extend((0..160).map(|i| (i * 7) as u8));
+        check_render(&mut ByteReader::new(&bytes)).unwrap();
+    }
+}

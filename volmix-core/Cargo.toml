@@ -1,0 +1,18 @@
+[package]
+name = "volmix-core"
+version = "0.4.0"
+edition = "2024"
+description = "VolMix-Kern: Entscheidungen und Tonberechnung ohne macOS-Anbindung"
+
+[features]
+# Simulierte Umgebung (Apps, Ton-Prozesse, Geräte) für Tests, Dauertests und Zufallstests.
+testing = []
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[[test]]
+# Dauertest, läuft nur auf Wunsch (siehe tests/soak.rs).
+name = "soak"
+required-features = ["testing"]

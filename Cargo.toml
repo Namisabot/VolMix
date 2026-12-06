@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["volmix-audio", "src-tauri"]
+members = ["volmix-core", "volmix-audio", "src-tauri"]
+exclude = ["fuzz"]
 
 [profile.release]
 opt-level = 3

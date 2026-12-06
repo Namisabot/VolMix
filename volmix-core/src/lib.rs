@@ -1,0 +1,17 @@
+//! VolMix-Kern: alles, was VolMix entscheidet und berechnet, ohne macOS-Anbindung.
+//!
+//! Dieser Teil läuft auf jedem System und wird deshalb auf Linux getestet
+//! (Unit-Tests mit Abdeckungsmessung, Dauertests und Zufallstests). Die macOS-Teile
+//! (`volmix-audio`, `src-tauri`) verbinden ihn nur noch mit Core Audio und AppKit.
+
+pub mod abl;
+pub mod device;
+pub mod dsp;
+pub mod grouping;
+pub mod instance;
+pub mod login;
+pub mod mixer;
+pub mod setting;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod fake;
