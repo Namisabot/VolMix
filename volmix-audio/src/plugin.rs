@@ -28,10 +28,10 @@ use objc2_avf_audio::{AVAudioFormat, AVAudioUnitComponentManager};
 use objc2_core_audio_kit::{AUAudioUnit_ViewController, AUGenericView, AUGenericViewDisplayFlags, AUGenericViewController};
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioTimeStampFlags};
 use objc2_foundation::{
-    NSData, NSDictionary, NSError, NSPoint, NSPropertyListFormat, NSPropertyListMutabilityOptions, NSPropertyListSerialization,
+    NSData, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSPoint, NSRunLoop, NSPropertyListFormat, NSPropertyListMutabilityOptions, NSPropertyListSerialization,
     NSRect, NSSize, NSString,
 };
-use volmix_core::fx::{Control, Effect, Health, Loaded, PluginInfo, Slot};
+use volmix_core::fx::{Control, Effect, Health, Loaded, MAX_FRAMES, PluginInfo, Slot};
 
 /// Mach-O-Kennung für Apple-Silicon-Code: Plugins nur für Intel-Macs bleiben weg.
 const CPU_TYPE_ARM64: isize = 0x0100_000C;
@@ -138,18 +138,7 @@ fn describe(err: *mut NSError) -> String {
 pub fn load(slot: &Slot) -> Result<Loaded, String> {
     let desc = parse_id(&slot.id).ok_or_else(|| format!("{}: keine Audio Unit", slot.id))?;
     let started = Instant::now();
-    let (tx, rx) = mpsc::sync_channel::<Result<SendAu, String>>(1);
-    let done = RcBlock::new(move |au: *mut AUAudioUnit, err: *mut NSError| {
-        let r = unsafe { Retained::retain(au) }.map(SendAu).ok_or_else(|| describe(err));
-        let _ = tx.try_send(r);
-    });
-    unsafe {
-        AUAudioUnit::instantiateWithComponentDescription_options_completionHandler(
-            desc,
-            AudioComponentInstantiationOptions(0),
-            &done,
-        )
-    };
+    let (_done, rx) = instantiate(desc);
     let au = rx.recv_timeout(LOAD_TIMEOUT).map_err(|_| "Zeitüberschreitung beim Laden".to_string())??;
     let restored = match &slot.state {
         Some(state) => autoreleasepool(|_| restore_state(&au.0, state)),
@@ -166,6 +155,26 @@ pub fn load(slot: &Slot) -> Result<Loaded, String> {
     );
     let stats = Arc::new(Stats { id: slot.id.clone(), ..Stats::default() });
     Ok(Loaded { effect: Box::new(AuEffect::new(au.clone(), stats.clone())), control: Box::new(AuControl::new(au, stats)) })
+}
+
+type Instantiated = RcBlock<dyn Fn(*mut AUAudioUnit, *mut NSError)>;
+
+/// Audio Unit anlegen lassen; das Ergebnis kommt über den Empfänger. Den Block so lange
+/// behalten, bis es da ist.
+fn instantiate(desc: AudioComponentDescription) -> (Instantiated, mpsc::Receiver<Result<SendAu, String>>) {
+    let (tx, rx) = mpsc::sync_channel::<Result<SendAu, String>>(1);
+    let done: Instantiated = RcBlock::new(move |au: *mut AUAudioUnit, err: *mut NSError| {
+        let r = unsafe { Retained::retain(au) }.map(SendAu).ok_or_else(|| describe(err));
+        let _ = tx.try_send(r);
+    });
+    unsafe {
+        AUAudioUnit::instantiateWithComponentDescription_options_completionHandler(
+            desc,
+            AudioComponentInstantiationOptions(0),
+            &done,
+        )
+    };
+    (done, rx)
 }
 
 /// Was ein Plugin erlebt, für Anzeige und Fehlerbericht. Die Zähler schreibt der
@@ -564,27 +573,8 @@ fn build_window(au: SendAu, id: u64, title: String, vc: SendVc, stats: Arc<Stats
     if WINDOWS.with(|ws| ws.borrow().contains_key(&id)) {
         return show_window(au, id, title, stats);
     }
-    // Ohne eigene Oberfläche: bei älteren Plugins (Audio Unit v2, z. B. Apples eigene)
-    // die klassische Regler-Ansicht von macOS, sonst die neuere.
-    let (content, how) = match vc.0 {
-        Some(vc) => (Content::Controller(vc), "plugin view"),
-        None => match classic_view(&au.0, mtm) {
-            Some(view) => (Content::View(view), "classic AUGenericView"),
-            None => {
-                let g = unsafe { AUGenericViewController::new(mtm) };
-                unsafe { g.setAuAudioUnit(Some(&au.0)) };
-                (Content::Controller(Retained::into_super(g)), "AUGenericViewController")
-            }
-        },
-    };
+    let (content, how, mut size) = make_content(&au.0, vc.0, mtm);
     *stats.view.lock().unwrap_or_else(|e| e.into_inner()) = format!("{kind}, {how}");
-    let mut size = match &content {
-        Content::Controller(vc) => {
-            let preferred = vc.preferredContentSize();
-            if preferred.width < 80.0 || preferred.height < 60.0 { vc.view().frame().size } else { preferred }
-        }
-        Content::View(v) => v.frame().size,
-    };
     if size.width < 80.0 || size.height < 60.0 {
         size = NSSize::new(480.0, 320.0);
     }
@@ -614,6 +604,31 @@ fn build_window(au: SendAu, id: u64, title: String, vc: SendVc, stats: Arc<Stats
     info!("audio unit {}: window open, {kind}, {how}, {:.0}×{:.0}", stats.id, size.width, size.height);
 }
 
+/// Inhalt für das Fenster eines Plugins: seine eigene Oberfläche, sonst bei älteren
+/// Plugins (Audio Unit v2, z. B. Apples eigene) die klassische Regler-Ansicht von macOS,
+/// sonst die neuere. Dazu, wie es gebaut wurde, und seine Größe.
+fn make_content(au: &AUAudioUnit, vc: Option<Retained<NSViewController>>, mtm: MainThreadMarker) -> (Content, &'static str, NSSize) {
+    let (content, how) = match vc {
+        Some(vc) => (Content::Controller(vc), "plugin view"),
+        None => match classic_view(au, mtm) {
+            Some(view) => (Content::View(view), "classic AUGenericView"),
+            None => {
+                let g = unsafe { AUGenericViewController::new(mtm) };
+                unsafe { g.setAuAudioUnit(Some(au)) };
+                (Content::Controller(Retained::into_super(g)), "AUGenericViewController")
+            }
+        },
+    };
+    let size = match &content {
+        Content::Controller(vc) => {
+            let preferred = vc.preferredContentSize();
+            if preferred.width < 80.0 || preferred.height < 60.0 { vc.view().frame().size } else { preferred }
+        }
+        Content::View(v) => v.frame().size,
+    };
+    (content, how, size)
+}
+
 /// Was im Fenster eines Plugins steht.
 enum Content {
     Controller(Retained<NSViewController>),
@@ -634,6 +649,132 @@ fn classic_view(au: &AUAudioUnit, mtm: MainThreadMarker) -> Option<Retained<NSVi
         | AUGenericViewDisplayFlags::ViewParametersDisplayFlag;
     let view = unsafe { AUGenericView::initWithAudioUnit_displayFlags(AUGenericView::alloc(mtm), unit, flags) };
     Some(Retained::into_super(view))
+}
+
+// ---------- Prüfung (für den Prüfschritt im Mac-Bau) ----------
+
+/// Ergebnis der Prüfung eines Plugins.
+pub struct PluginCheck {
+    pub id: String,
+    pub name: String,
+    pub maker: String,
+    /// Welche Oberfläche das Fenster zeigen würde, und wie groß
+    pub window: String,
+    /// Ob ein Prüfton durchkommt und sich mit den Werkseinstellungen ändert
+    pub sound: String,
+}
+
+/// Im Haupt-Thread: jedes gefundene Plugin (nur von `maker`, falls angegeben) laden,
+/// sein Fenster bauen (ohne es zu zeigen) und einen Prüfton durchschicken.
+pub fn check_plugins(maker: Option<&str>) -> Vec<PluginCheck> {
+    let mtm = MainThreadMarker::new().expect("nur im Haupt-Thread");
+    let _ = NSApplication::sharedApplication(mtm);
+    scan()
+        .into_iter()
+        .filter(|p| maker.is_none_or(|m| p.maker == m))
+        .map(|p| {
+            // Fortschritt, damit man sieht, bei welchem Plugin es hängt oder abstürzt.
+            eprintln!("prüfe {} ({})", p.name, p.id);
+            autoreleasepool(|_| check_one(&p, mtm))
+        })
+        .collect()
+}
+
+/// Wartet auf ein Ergebnis und lässt dabei den Haupt-Thread weiterlaufen (macOS liefert
+/// manches dort ab).
+fn pump<T>(rx: &mpsc::Receiver<T>, timeout: Duration) -> Option<T> {
+    let end = Instant::now() + timeout;
+    loop {
+        if let Ok(v) = rx.try_recv() {
+            return Some(v);
+        }
+        if Instant::now() >= end {
+            return None;
+        }
+        let until = NSDate::dateWithTimeIntervalSinceNow(0.01);
+        NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &until);
+    }
+}
+
+fn check_one(p: &PluginInfo, mtm: MainThreadMarker) -> PluginCheck {
+    let mut c = PluginCheck { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), window: "-".into(), sound: "-".into() };
+    let Some(desc) = parse_id(&p.id) else {
+        c.window = "bad id".into();
+        return c;
+    };
+    let (_done, rx) = instantiate(desc);
+    let au = match pump(&rx, LOAD_TIMEOUT) {
+        Some(Ok(au)) => au,
+        Some(Err(e)) => {
+            c.window = format!("not loaded: {e}");
+            return c;
+        }
+        None => {
+            c.window = "not loaded: timeout".into();
+            return c;
+        }
+    };
+    let (tx, rx) = mpsc::sync_channel::<SendVc>(1);
+    let asked = RcBlock::new(move |vc: *mut NSViewController| {
+        let _ = tx.try_send(SendVc(unsafe { Retained::retain(vc) }));
+    });
+    unsafe { au.0.requestViewControllerWithCompletionHandler(&asked) };
+    let (vc, answered) = match pump(&rx, VIEW_TIMEOUT) {
+        Some(v) => (v.0, true),
+        None => (None, false),
+    };
+    let (_content, how, size) = make_content(&au.0, vc, mtm);
+    let empty = size.width < 80.0 || size.height < 60.0;
+    c.window = format!(
+        "{how}{} {:.0}×{:.0}{}",
+        if answered { "" } else { " (no answer)" },
+        size.width,
+        size.height,
+        if empty { " ⚠ empty" } else { "" }
+    );
+    c.sound = sound_check(&au, &p.id);
+    c
+}
+
+/// Eine Sekunde Prüfton (440 Hz und 3 kHz) durch das Plugin schicken.
+fn sound_check(au: &SendAu, id: &str) -> String {
+    const RATE: f64 = 48_000.0;
+    const BLOCK: usize = 512;
+    const BLOCKS: usize = 94;
+    let stats = Arc::new(Stats { id: id.to_string(), ..Stats::default() });
+    let mut fx = AuEffect::new(au.clone(), stats.clone());
+    if let Err(e) = fx.prepare(RATE, MAX_FRAMES) {
+        return format!("not ready: {e}");
+    }
+    let (mut diff, mut energy, mut bad) = (0f64, 0f64, false);
+    let tau = std::f64::consts::TAU;
+    for b in 0..BLOCKS {
+        let input: Vec<f32> = (0..BLOCK)
+            .map(|i| {
+                let t = (b * BLOCK + i) as f64 / RATE;
+                (0.3 * (tau * 440.0 * t).sin() + 0.1 * (tau * 3000.0 * t).sin()) as f32
+            })
+            .collect();
+        let (mut l, mut r) = (input.clone(), input.clone());
+        if !fx.process(&mut l, &mut r) {
+            return format!("render error {}", stats.last.load(Ordering::Relaxed));
+        }
+        for (i, x) in input.iter().enumerate() {
+            let x = f64::from(*x);
+            for y in [l[i], r[i]] {
+                bad |= !y.is_finite();
+                diff += (f64::from(y) - x).powi(2);
+                energy += x * x;
+            }
+        }
+    }
+    let change = (diff / energy).sqrt() * 100.0;
+    format!(
+        "{} ({change:.0} % difference, input pulls {}/{BLOCKS}){}",
+        if change > 1.0 { "changes sound" } else { "unchanged at defaults" },
+        stats.pulls.load(Ordering::Relaxed),
+        if bad { " ⚠ not finite" } else { "" }
+    )
 }
 
 #[cfg(test)]

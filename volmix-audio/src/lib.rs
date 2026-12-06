@@ -29,5 +29,6 @@ mod tap;
 pub mod watch;
 
 pub use mixer::Mixer;
+pub use plugin::{PluginCheck, check_plugins};
 pub use system::{OutputDevice, OutputState};
 pub use volmix_core::mixer::{AppInfo, HiddenApp, PluginList};
