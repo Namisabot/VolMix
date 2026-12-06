@@ -62,7 +62,7 @@ pub fn output_devices() -> Vec<OutputDevice> {
             id,
             uid,
             name: ca::get_string(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal)
-                .unwrap_or_else(|_| format!("Gerät {id}")),
+                .unwrap_or_else(|_| volmix_core::i18n::text("device.unnamed", &[("id", &id.to_string())])),
             kind: device::kind(ca::get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal).unwrap_or(0)),
         })
         .collect()

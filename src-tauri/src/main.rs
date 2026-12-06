@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::{Map, Value};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{ActivationPolicy, AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState};
+use volmix_core::i18n::{self, Lang};
 
 struct AppState {
     mixer: Arc<Mutex<Mixer>>,
@@ -25,6 +27,17 @@ struct AppState {
     view: Mutex<view::ViewPrefs>,
     /// Wo das Fenster hingehört und was es zuletzt brauchte
     layout: Mutex<view::Layout>,
+}
+
+/// „VolMix beenden“ im Menü am Menüleisten-Symbol (wechselt mit der Sprache)
+struct QuitItem(MenuItem<tauri::Wry>);
+
+/// Sprache der Oberfläche festlegen: die gewählte oder die des Systems.
+fn apply_language(app: &AppHandle, choice: Option<Lang>) {
+    i18n::set_current(Lang::pick(choice, &view::system_languages()));
+    if let Some(item) = app.try_state::<QuitItem>() {
+        let _ = item.0.set_text(i18n::text("settings.quit", &[]));
+    }
 }
 
 #[derive(Serialize)]
@@ -216,24 +229,23 @@ async fn load_view(window: WebviewWindow, state: State<'_, AppState>) -> Result<
     Ok(prefs)
 }
 
-/// Darstellung ändern und speichern (`accent`: „#rrggbb“ oder nichts für Lavendel).
+/// Darstellung ändern und speichern: `prefs` wie in view.json (z. B. `accent`: „#rrggbb“
+/// oder nichts für Lavendel, `lang`: „de“, „en“ oder nichts für die Systemsprache).
 /// `height` und `side` wie bei `fit_window`, damit das Fenster bei neuer Größe gleich passt.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 async fn set_view(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
-    scale: f64,
-    gap: f64,
-    expanded: bool,
-    accent: Option<String>,
-    bubbles: bool,
+    prefs: Value,
     height: f64,
     side: f64,
 ) -> Result<view::ViewPrefs, String> {
-    let accent = accent.as_deref().and_then(view::Rgb::parse);
-    let prefs = view::ViewPrefs { scale, gap, expanded, accent, bubbles }.sanitized();
+    let prefs = view::ViewPrefs::from_value(&prefs);
     let old = std::mem::replace(&mut *lock_view(&state), prefs);
+    if prefs.lang != old.lang {
+        apply_language(&app, prefs.lang);
+    }
     if prefs.scale != old.scale {
         // Erst das Fenster anpassen, dann zoomen: so springt der Inhalt nicht.
         let layout = remember_layout(&state, height, side);
@@ -271,10 +283,33 @@ async fn quit(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Zusatz zur Versionsnummer, z. B. „Testversion 1a2b3c4“ (leer bei offiziellen Versionen).
+/// Bei Testversionen der Stand, aus dem sie gebaut sind (z. B. „1a2b3c4“), sonst nichts.
 #[tauri::command]
 async fn build_label() -> Result<Option<String>, String> {
-    Ok(option_env!("VOLMIX_BUILD").map(str::to_string))
+    Ok(option_env!("VOLMIX_COMMIT").filter(|c| !c.is_empty()).map(str::to_string))
+}
+
+#[derive(Serialize)]
+struct LangChoice {
+    code: &'static str,
+    name: &'static str,
+}
+
+#[derive(Serialize)]
+struct Texts {
+    /// Die Sprache, in der die Oberfläche jetzt erscheint
+    lang: Lang,
+    texts: &'static Map<String, Value>,
+    /// Alle Sprachen zur Auswahl, jeweils mit ihrem eigenen Namen
+    langs: Vec<LangChoice>,
+}
+
+/// Alle Texte der Oberfläche in der eingestellten Sprache.
+#[tauri::command]
+async fn get_texts() -> Result<Texts, String> {
+    let lang = i18n::current();
+    let langs = Lang::ALL.iter().map(|l| LangChoice { code: l.code(), name: l.name() }).collect();
+    Ok(Texts { lang, texts: lang.texts(), langs })
 }
 
 #[tauri::command]
@@ -318,6 +353,10 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
 fn main() {
     // Nur eine VolMix-Instanz: ältere, noch laufende Kopien werden beendet.
     volmix_audio::instance::quit_older_instances();
+
+    // Sprache zuerst, damit schon die ersten Meldungen passen.
+    let prefs = view::load();
+    i18n::set_current(Lang::pick(prefs.lang, &view::system_languages()));
 
     let mixer = Arc::new(Mutex::new(Mixer::new()));
 
@@ -364,7 +403,7 @@ fn main() {
         .manage(AppState {
             mixer,
             last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
-            view: Mutex::new(view::load()),
+            view: Mutex::new(prefs),
             layout: Mutex::new(view::Layout::default()),
         })
         .invoke_handler(tauri::generate_handler![
@@ -383,6 +422,7 @@ fn main() {
             set_glass,
             quit,
             build_label,
+            get_texts,
             set_update_prefs,
             check_update,
             install_update,
@@ -400,8 +440,9 @@ fn main() {
             // Automatische Updates (eine Minute nach dem Start, dann alle 6 Stunden).
             update::spawn_loop(app.handle().clone());
 
-            let quit = MenuItem::with_id(app, "quit", "VolMix beenden", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", i18n::text("settings.quit", &[]), true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
+            app.manage(QuitItem(quit));
 
             TrayIconBuilder::with_id("volmix")
                 .icon_templated(tauri::include_image!("icons/tray.png"))

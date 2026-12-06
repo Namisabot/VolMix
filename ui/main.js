@@ -3,6 +3,35 @@ const { invoke } = window.__TAURI__.core;
 
 const root = document.getElementById("root");
 
+// ---------- Sprache ----------
+// Alle Texte stehen in locales/<sprache>.json; Rust schickt die Tabelle der eingestellten
+// Sprache. t(schlüssel, { name: … }) setzt die Platzhalter ein. Im HTML stehen nur die
+// Schlüssel (data-i18n: Inhalt, data-i18n-title: Hinweis, data-i18n-label: für VoiceOver).
+let texts = {};
+let langs = []; // [{ code, name }], zur Auswahl in den Einstellungen
+let uiLang = "en";
+function t(key, vars) {
+  const raw = texts[key] ?? key;
+  return vars ? raw.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : raw;
+}
+function translatePage() {
+  document.documentElement.lang = uiLang;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-title]")) el.title = t(el.dataset.i18nTitle);
+  for (const el of document.querySelectorAll("[data-i18n-label]")) el.setAttribute("aria-label", t(el.dataset.i18nLabel));
+}
+async function loadTexts() {
+  try {
+    const r = await invoke("get_texts");
+    texts = r.texts || {};
+    langs = r.langs || [];
+    uiLang = r.lang || "en";
+  } catch (e) {
+    // ohne Tabelle erscheinen die Schlüssel
+  }
+  translatePage();
+}
+
 // Zustand für die Glas-Flächen (siehe scheduleGlass weiter unten)
 let glassPending = false;
 let lastGlass = "";
@@ -103,6 +132,8 @@ const moreList = document.getElementById("moreList");
 function closeDrawers() {
   out.list.hidden = true;
   side.hidden = true;
+  langList.hidden = true;
+  langBtn.setAttribute("aria-expanded", "false");
   for (const r of rows.values()) {
     r.outList.hidden = true;
     r.outBtn.classList.remove("active");
@@ -142,11 +173,11 @@ function paintLogin() {
   loginBtn.classList.toggle("on", login.enabled);
   loginBtn.setAttribute("aria-checked", String(login.enabled));
   let hint = "";
-  if (login.needs_approval) hint = "Bitte in den Systemeinstellungen erlauben";
-  else if (login.not_installed && !login.enabled) hint = "Zuerst in den Ordner „Programme“ ziehen";
+  if (login.needs_approval) hint = t("settings.loginApprove");
+  else if (login.not_installed && !login.enabled) hint = t("settings.loginMoveFirst");
   loginHint.textContent = hint;
   loginHint.hidden = !hint;
-  loginBtn.title = login.needs_approval ? "Öffnet Systemeinstellungen > Anmeldeobjekte" : "";
+  loginBtn.title = login.needs_approval ? t("settings.loginApproveHint") : "";
   scheduleGlass();
 }
 async function loadLogin() {
@@ -171,16 +202,32 @@ loginBtn.addEventListener("click", async () => {
     loadLogin();
   }
 });
+// Versionsnummer unten in den Einstellungen; Testversionen mit ihrem Stand (Commit)
+let appVersion = null;
+let buildCommit = null;
+function paintVersion() {
+  if (!appVersion) return;
+  const test = buildCommit ? " · " + t("settings.testVersion", { commit: buildCommit }) : "";
+  document.getElementById("version").textContent = "VolMix " + appVersion.split("-")[0] + test;
+}
 if (window.__TAURI__.app) {
   Promise.all([window.__TAURI__.app.getVersion(), invoke("build_label").catch(() => null)])
-    .then(([v, label]) => (document.getElementById("version").textContent = "VolMix " + v.split("-")[0] + (label ? " · " + label : "")))
+    .then(([v, commit]) => {
+      appVersion = v;
+      buildCommit = commit;
+      paintVersion();
+    })
     .catch(() => {});
 }
 
 // ---------- Darstellung: Größe, Abstand, Farbe, Bubbles, App-Liste ein- und ausklappen ----------
 // Rust speichert alles in view.json und wendet die Größe an (wie Zoomen im Browser).
 const LAVENDER = "#a993f0";
-const view = { scale: 1, gap: 10, expanded: false, accent: null, bubbles: true };
+// lang: null = Systemsprache. *_open: Abschnitte in den Einstellungen aufgeklappt.
+const view = {
+  scale: 1, gap: 10, expanded: false, accent: null, bubbles: true,
+  lang: null, look_open: false, update_open: true, hidden_open: false,
+};
 const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
 const scaleSlider = document.getElementById("scaleSlider");
@@ -245,7 +292,7 @@ function applyView() {
   bubblesBtn.classList.toggle("on", view.bubbles);
   bubblesBtn.setAttribute("aria-checked", String(view.bubbles));
   appsToggle.setAttribute("aria-expanded", String(view.expanded));
-  const label = view.expanded ? "Apps verbergen" : "Apps zeigen";
+  const label = view.expanded ? t("apps.hide") : t("apps.show");
   appsToggle.title = label;
   appsToggle.setAttribute("aria-label", label);
   scaleSlider.value = Math.round(view.scale * 100);
@@ -254,6 +301,7 @@ function applyView() {
   gapSlider.value = view.gap;
   setFill(gapSlider, (view.gap - 4) / 20);
   gapVal.textContent = view.gap + " px";
+  paintFolds();
   applyAccent();
   scheduleGlass();
 }
@@ -262,7 +310,7 @@ function applyView() {
 // weil sich bei neuer Größe die Umrechnung in Punkte ändert.
 let viewChain = Promise.resolve();
 function saveView() {
-  const args = { ...view, ...contentSize() };
+  const args = { prefs: { ...view }, ...contentSize() };
   viewChain = viewChain
     .then(() => invoke("set_view", args))
     .then((saved) => {
@@ -271,6 +319,7 @@ function saveView() {
       fitWindow(true);
     })
     .catch((e) => flashError(String(e)));
+  return viewChain;
 }
 
 appsToggle.addEventListener("click", () => {
@@ -369,12 +418,88 @@ colorOk.addEventListener("click", () => {
   saveView();
 });
 
-invoke("load_view")
-  .then((v) => {
-    Object.assign(view, v);
-    applyView();
-  })
-  .catch(() => applyView());
+// ---------- Aufklappbare Abschnitte in den Einstellungen (Zustand in view.json) ----------
+const folds = [
+  { prop: "look_open", toggle: document.getElementById("lookToggle"), body: document.getElementById("lookBody") },
+  { prop: "update_open", toggle: document.getElementById("updateToggle"), body: document.getElementById("updateBody") },
+  { prop: "hidden_open", toggle: document.getElementById("hiddenToggle"), body: document.getElementById("hiddenList") },
+];
+function paintFolds() {
+  for (const f of folds) {
+    f.body.hidden = !view[f.prop];
+    f.toggle.setAttribute("aria-expanded", String(view[f.prop]));
+  }
+}
+for (const f of folds) {
+  f.toggle.addEventListener("click", () => {
+    view[f.prop] = !view[f.prop];
+    if (!view.look_open) showWheel(false);
+    paintFolds();
+    saveView();
+    fitWindow(false);
+  });
+}
+
+// ---------- Sprache wählen: Systemsprache, Deutsch, English … ----------
+const langBtn = document.getElementById("langBtn");
+const langList = document.getElementById("langList");
+const langValue = document.getElementById("langValue");
+const CHECK = '<svg viewBox="0 0 24 24"><path d="M5.5 12.5l4 4 9-9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function langName(code) {
+  const l = langs.find((x) => x.code === code);
+  return code && l ? l.name : t("settings.languageSystem");
+}
+function paintLang() {
+  langValue.textContent = langName(view.lang);
+  langBtn.setAttribute("aria-expanded", String(!langList.hidden));
+  const choices = [null, ...langs.map((l) => l.code)];
+  langList.replaceChildren(
+    ...choices.map((code) => {
+      const b = document.createElement("button");
+      const current = code === view.lang;
+      b.className = "drawer-item sub" + (current ? " current" : "");
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(current));
+      b.innerHTML = `<span class="item-name"></span><span class="item-action">${current ? CHECK : ""}</span>`;
+      b.querySelector(".item-name").textContent = langName(code);
+      if (code) b.lang = code;
+      b.addEventListener("click", () => chooseLanguage(code));
+      return b;
+    })
+  );
+}
+langBtn.addEventListener("click", () => {
+  langList.hidden = !langList.hidden;
+  paintLang();
+  fitWindow(false);
+});
+async function chooseLanguage(code) {
+  langList.hidden = true;
+  if (code !== view.lang) {
+    view.lang = code;
+    await saveView(); // Rust stellt die Sprache um (auch im Menü am Symbol)
+    await loadTexts();
+    repaintTexts();
+  }
+  paintLang();
+  fitWindow(false);
+}
+// Nach einem Sprachwechsel alles neu beschriften
+function repaintTexts() {
+  translatePage();
+  applyView();
+  paintLang();
+  paintVersion();
+  paintLogin();
+  paintOutput();
+  if (upd) paintUpdate(upd);
+  for (const r of rows.values()) {
+    paintRow(r);
+    if (!r.outList.hidden) paintAppOutputs(r);
+  }
+  lastHidden = "";
+  refresh();
+}
 
 // ---------- Aktualisierung ----------
 const autoUpdBtn = document.getElementById("autoUpdBtn");
@@ -388,7 +513,7 @@ let upd = null;
 let laterFor = null; // „Später“ gedrückt für diese Version
 
 // „0.6.1-snapshot.57“ → „0.6.1 (Testversion)“
-const niceVersion = (v) => (v && v.includes("-snapshot") ? v.split("-")[0] + " (Testversion)" : v || "");
+const niceVersion = (v) => (v && v.includes("-snapshot") ? t("update.testVersion", { version: v.split("-")[0] }) : v || "");
 
 function setSwitch(btn, on) {
   btn.classList.toggle("on", on);
@@ -404,18 +529,26 @@ function paintUpdate(u) {
   installNowBtn.hidden = !u.auto;
   const v = niceVersion(u.version);
   let text = "";
-  let button = "Jetzt suchen";
+  let button = t("update.check");
   let action = "check";
   switch (u.phase) {
-    case "checking": text = "Suche nach Updates …"; action = null; break;
-    case "up_to_date": text = "VolMix ist aktuell."; break;
-    case "downloading": text = `Lade ${v} …` + (u.percent != null ? ` ${u.percent} %` : ""); action = null; break;
-    case "ready": text = `${v} ist geladen.`; button = "Installieren"; action = "install"; break;
-    case "installing": text = `Installiere ${v} …`; action = null; break;
+    case "checking": text = t("update.checking"); action = null; break;
+    case "up_to_date": text = t("update.upToDate"); break;
+    case "downloading":
+      text = t("update.downloading", { version: v }) + (u.percent != null ? ` ${u.percent} %` : "");
+      action = null;
+      break;
+    case "ready": text = t("update.ready", { version: v }); button = t("update.install"); action = "install"; break;
+    case "installing": text = t("update.installing", { version: v }); action = null; break;
     case "installed":
-      text = u.install_now ? `${v} ist installiert und startet, sobald es passt.` : `${v} ist installiert.`;
-      button = "Neu starten"; action = "install"; break;
-    case "failed": text = u.message || "Update fehlgeschlagen."; button = "Erneut suchen"; break;
+      text = u.install_now ? t("update.installedSoon", { version: v }) : t("update.installed", { version: v });
+      button = t("update.restart");
+      action = "install";
+      break;
+    case "failed":
+      text = u.detail ? t("update.failedWith", { detail: u.detail }) : t("update.failed");
+      button = t("update.checkAgain");
+      break;
   }
   updText.textContent = text;
   updBtn.hidden = !action;
@@ -424,7 +557,7 @@ function paintUpdate(u) {
   updBtn.dataset.action = action || "";
   // Hinweis oben, wenn ein geladenes Update auf „Installieren“ wartet
   const ask = u.phase === "ready" && laterFor !== u.version;
-  if (ask) bannerText.textContent = `VolMix ${v} ist bereit.`;
+  if (ask) bannerText.textContent = t("update.banner", { version: v });
   if (updBanner.hidden === ask) {
     updBanner.hidden = !ask;
     scheduleGlass();
@@ -472,7 +605,7 @@ function paintOutput() {
   const s = out.state;
   if (!s) return;
   const cur = s.devices.find((d) => d.id === s.current);
-  out.name.textContent = cur ? cur.name : "Kein Ausgabegerät";
+  out.name.textContent = cur ? cur.name : t("sound.noDevice");
   out.btn.innerHTML = ICONS[cur ? cur.kind : "other"] || ICONS.other;
   const hasVol = s.volume !== null && s.volume !== undefined;
   out.slider.disabled = !hasVol;
@@ -480,9 +613,10 @@ function paintOutput() {
   const v = hasVol ? s.volume : 0;
   if (!held("out")) out.slider.value = Math.round(v * 100);
   setFill(out.slider, v);
-  out.pct.textContent = !hasVol ? "–" : s.muted ? "stumm" : pctText(v);
+  out.pct.textContent = !hasVol ? "–" : s.muted ? t("sound.muted") : pctText(v);
   out.mute.innerHTML = speakerIcon(s.muted, v);
-  out.mute.title = s.muted ? "Ton einschalten" : "Stumm schalten";
+  out.mute.title = s.muted ? t("sound.unmute") : t("sound.mute");
+  out.mute.setAttribute("aria-label", out.mute.title);
 }
 
 function paintDevices() {
@@ -527,7 +661,7 @@ function makeRow(app) {
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
-      <div class="app-head"><span class="app-name"></span><button class="hide-btn" title="Ausblenden">${ICONS.eyeOff}</button><button class="out-btn" aria-expanded="false"></button><span class="pct"></span></div>
+      <div class="app-head"><span class="app-name"></span><button class="hide-btn">${ICONS.eyeOff}</button><button class="out-btn" aria-expanded="false"></button><span class="pct"></span></div>
       <div class="slider-row">
         <button class="icon-btn mute"></button>
         <input type="range" min="0" max="100" step="1">
@@ -541,6 +675,7 @@ function makeRow(app) {
     pct: el.querySelector(".pct"),
     mute: el.querySelector(".mute"),
     slider: el.querySelector("input"),
+    hideBtn: el.querySelector(".hide-btn"),
     outBtn: el.querySelector(".out-btn"),
     outList: el.querySelector(".app-out"),
   };
@@ -554,10 +689,7 @@ function makeRow(app) {
     if (open) paintAppOutputs(r);
     fitWindow(false);
   });
-  r.slider.setAttribute("aria-label", "Lautstärke " + app.name);
-  const hideBtn = el.querySelector(".hide-btn");
-  hideBtn.setAttribute("aria-label", app.name + " ausblenden");
-  hideBtn.addEventListener("click", () => {
+  r.hideBtn.addEventListener("click", () => {
     rows.delete(app.key);
     el.remove();
     empty.hidden = rows.size > 0;
@@ -587,19 +719,22 @@ function makeRow(app) {
 
 function paintRow(r) {
   const a = r.app;
-  r.name.textContent = a.name;
-  r.pct.textContent = a.muted ? "stumm" : pctText(a.volume);
+  const isSystem = a.key === "system";
+  const name = isSystem ? t("app.system") : a.name;
+  r.name.textContent = name;
+  r.pct.textContent = a.muted ? t("sound.muted") : pctText(a.volume);
   if (!held(a.key)) r.slider.value = Math.round(a.volume * 100);
   setFill(r.slider, a.volume);
+  r.slider.setAttribute("aria-label", t("app.volume", { name }));
   r.mute.innerHTML = speakerIcon(a.muted, a.volume);
-  r.mute.title = a.muted ? "Ton einschalten" : "Stumm schalten";
+  r.mute.title = a.muted ? t("sound.unmute") : t("sound.mute");
+  r.mute.setAttribute("aria-label", r.mute.title);
+  r.hideBtn.title = t("app.hide");
+  r.hideBtn.setAttribute("aria-label", t("app.hideNamed", { name }));
   r.el.classList.toggle("muted", a.muted);
   paintOutButton(r);
-  const isSystem = a.key === "system";
   r.el.classList.toggle("idle", !a.playing && !isSystem);
-  r.el.title = isSystem
-    ? "Systemtöne, Hinweise und andere macOS-Dienste"
-    : a.playing ? "" : "Spielt gerade keinen Ton ab. Die Einstellung gilt, sobald die App Ton ausgibt.";
+  r.el.title = isSystem ? t("app.systemHint") : a.playing ? "" : t("app.idleHint");
 }
 
 // ---------- Eigenes Ausgabegerät pro App ----------
@@ -621,10 +756,10 @@ function paintOutButton(r) {
   b.classList.toggle("custom", !!o && o.connected);
   b.classList.toggle("missing", !!o && !o.connected);
   const label = !o
-    ? "Ausgabe: Systemausgabe" + (sys ? " (" + sys.name + ")" : "")
+    ? sys ? t("output.currentSystemNamed", { device: sys.name }) : t("output.currentSystem")
     : o.connected
-      ? "Ausgabe: " + o.name
-      : "„" + o.name + "“ ist nicht verbunden. Bis dahin spielt die App auf der Systemausgabe.";
+      ? t("output.current", { device: o.name })
+      : t("output.missing", { device: o.name });
   b.title = label;
   b.setAttribute("aria-label", label);
 }
@@ -648,11 +783,11 @@ function paintAppOutputs(r) {
     });
     return b;
   };
-  const items = [item(ICONS[sys ? sys.kind : "other"] || ICONS.other, "Systemausgabe", sys ? sys.name : "", !o, null)];
+  const items = [item(ICONS[sys ? sys.kind : "other"] || ICONS.other, t("output.system"), sys ? sys.name : "", !o, null)];
   for (const d of (out.state ? out.state.devices : []).filter((d) => d.kind !== "airplay")) {
     items.push(item(ICONS[d.kind] || ICONS.other, d.name, "", !!o && o.uid === d.uid, d.uid));
   }
-  if (o && !o.connected) items.push(item(ICONS.other, o.name, "nicht verbunden", true, o.uid));
+  if (o && !o.connected) items.push(item(ICONS.other, o.name, t("output.notConnected"), true, o.uid));
   r.outList.replaceChildren(...items);
 }
 
@@ -676,15 +811,8 @@ rememberBtn.addEventListener("click", async () => {
 const hiddenSection = document.getElementById("hiddenSection");
 const hiddenList = document.getElementById("hiddenList");
 let lastHidden = "";
-// Eingeklappt, bis man auf die Überschrift klickt (bleibt so, solange VolMix läuft).
-const hiddenToggle = document.getElementById("hiddenToggle");
+// Auf- und zuklappen wie „Darstellung“ (siehe folds), Standard: zu.
 const hiddenCount = document.getElementById("hiddenCount");
-hiddenToggle.addEventListener("click", () => {
-  const open = hiddenList.hidden;
-  hiddenList.hidden = !open;
-  hiddenToggle.setAttribute("aria-expanded", String(open));
-  fitWindow(false);
-});
 function paintHidden(apps) {
   const key = JSON.stringify(apps.map((a) => [a.key, a.name, a.icon ? 1 : 0]));
   if (key === lastHidden) return;
@@ -695,10 +823,10 @@ function paintHidden(apps) {
     ...apps.map((a) => {
       const b = document.createElement("button");
       b.className = "drawer-item hidden-app";
-      b.title = "Wieder einblenden";
+      b.title = t("settings.showAgain");
       b.innerHTML = `<span class="item-icon">${a.icon ? `<img alt="" src="${a.icon}">` : ICONS.eyeOff}</span><span class="item-name"></span><span class="item-action">${ICONS.eye}</span>`;
       b.querySelector(".item-name").textContent = a.name;
-      b.setAttribute("aria-label", a.name + " wieder einblenden");
+      b.setAttribute("aria-label", t("settings.showAgainNamed", { name: a.name }));
       b.addEventListener("click", () => {
         b.remove();
         setHidden(a.key, false);
@@ -764,9 +892,7 @@ async function refreshInner() {
   paintHidden(hidden);
   paintUpdate(snap.update);
   empty.hidden = snap.apps.length > 0;
-  empty.textContent = hidden.length
-    ? "Alle Apps sind ausgeblendet. Über ⋯ lassen sie sich wieder einblenden."
-    : "Keine geöffneten Apps gefunden.";
+  empty.textContent = hidden.length ? t("apps.allHidden") : t("apps.none");
   scheduleGlass();
 }
 
@@ -838,11 +964,20 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawers();
 });
 
-refresh();
-// Jede Sekunde aktualisieren, aber nur, solange das Fenster zu sehen ist.
-setInterval(() => {
-  if (!document.hidden) refresh();
-}, 1000);
+// Start: erst Texte und Darstellung laden, dann den Zustand holen.
+Promise.all([
+  loadTexts(),
+  invoke("load_view").then((v) => Object.assign(view, v)).catch(() => {}),
+]).then(() => {
+  applyView();
+  paintLang();
+  paintVersion();
+  refresh();
+  // Jede Sekunde aktualisieren, aber nur, solange das Fenster zu sehen ist.
+  setInterval(() => {
+    if (!document.hidden) refresh();
+  }, 1000);
+});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) reorder = true;
   else refresh();

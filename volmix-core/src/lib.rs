@@ -8,6 +8,7 @@ pub mod abl;
 pub mod device;
 pub mod dsp;
 pub mod grouping;
+pub mod i18n;
 pub mod instance;
 pub mod login;
 pub mod mixer;

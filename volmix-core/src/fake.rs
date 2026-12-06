@@ -11,6 +11,7 @@ use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KE
 use crate::mixer::{Backend, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
 use crate::setting::{self, Output, Setting, Store};
 use crate::view::{self, ViewPrefs};
+use crate::i18n::{self, Lang};
 use crate::{abl, device, instance};
 
 /// Ausgabegeräte der simulierten Welt: Lautsprecher (anfangs die Systemausgabe) und
@@ -759,11 +760,17 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         expanded: r.bool(),
         accent,
         bubbles: r.bool(),
+        lang: [None, Some(Lang::De), Some(Lang::En)][r.below(3)],
+        look_open: r.bool(),
+        update_open: r.bool(),
+        hidden_open: r.bool(),
     };
     check_view(wild.sanitized())?;
     let text: String = (0..r.below(9)).map(|_| char::from(b"#0123456789abcdefABCDEFxyz "[r.below(27)])).collect();
+    let lang: String = (0..r.below(6)).map(|_| char::from(b"deEN-_fr x"[r.below(10)])).collect();
     let raw = serde_json::json!({
-        "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles
+        "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles,
+        "lang": lang, "look_open": wild.look_open, "update_open": wild.update_open, "hidden_open": wild.hidden_open
     });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
@@ -779,7 +786,26 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     let area = view::Area { x: num(&mut r, 3000.0) - 1500.0, y: num(&mut r, 60.0), w: num(&mut r, 3000.0), h: num(&mut r, 2000.0) };
     let anchor = view::Anchor { x: area.x + num(&mut r, area.w), y: area.y + num(&mut r, 40.0), area: Some(area) };
     check_place(parsed, anchor, r.f32() as f64, r.f32() as f64)?;
-    check_place(parsed, anchor, num(&mut r, 1500.0) - 100.0, num(&mut r, 600.0) - 50.0)
+    check_place(parsed, anchor, num(&mut r, 1500.0) - 100.0, num(&mut r, 600.0) - 50.0)?;
+
+    // 5. Texte: Platzhalter mit beliebigen Werten (auch mit Klammern) füllen.
+    let keys: Vec<&String> = Lang::En.texts().keys().collect();
+    let key = keys[r.below(keys.len())];
+    let lang = Lang::ALL[r.below(Lang::ALL.len())];
+    let raw: Vec<u8> = (0..r.below(16)).map(|_| b"{}deEN-_ x\xc3\xa4ma"[r.below(14)] ^ (r.u8() & 0x80)).collect();
+    let wild: String = String::from_utf8_lossy(&raw).into_owned();
+    let names = ["name", "detail", "version", "device", "id", "commit"];
+    let vars: Vec<(&str, &str)> = names.iter().map(|n| (*n, wild.as_str())).collect();
+    let text = i18n::text_in(lang, key, &vars);
+    if names.iter().any(|n| text.contains(&format!("{{{n}}}")) && !wild.contains(&format!("{{{n}}}"))) {
+        return Err(format!("{key}: Platzhalter nicht ersetzt: {text:?}"));
+    }
+    if let Some(l) = Lang::from_code(&wild)
+        && !wild.trim().to_ascii_lowercase().starts_with(l.code())
+    {
+        return Err(format!("Sprache {wild:?} als {} erkannt", l.code()));
+    }
+    Ok(())
 }
 
 fn check_place(p: ViewPrefs, a: view::Anchor, height: f64, side: f64) -> Result<(), String> {

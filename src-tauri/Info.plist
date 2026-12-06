@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>VolMix braucht Zugriff auf den Ton anderer Apps, um deren Lautstärke einzeln zu regeln. Es wird nichts aufgenommen oder gespeichert.</string>
+  <string>VolMix needs access to the sound of other apps to set their volume separately. Nothing is recorded or saved.</string>
   <key>LSUIElement</key>
   <true/>
 </dict>

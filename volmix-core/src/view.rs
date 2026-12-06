@@ -1,9 +1,11 @@
 //! Darstellung der Oberfläche (in `view.json`): Größe der Bubbles, Abstand dazwischen,
-//! Farbe der Regler, ob die Bubbles einen Hintergrund haben und ob die App-Liste
-//! ausgeklappt ist. Dazu die Regeln, wo das Fenster auf dem Bildschirm hinkommt.
+//! Farbe der Regler, ob die Bubbles einen Hintergrund haben, Sprache und was ausgeklappt
+//! ist. Dazu die Regeln, wo das Fenster auf dem Bildschirm hinkommt.
 
 use serde::{Serialize, Serializer};
 use serde_json::Value;
+
+use crate::i18n::Lang;
 
 /// Kleinste und größte Größe (1.0 = 100 %).
 pub const MIN_SCALE: f64 = 0.7;
@@ -63,11 +65,28 @@ pub struct ViewPrefs {
     pub accent: Option<Rgb>,
     /// Glas-Hintergrund hinter den Lautstärke-Bubbles? Aus: nur Regler, Symbole und Text.
     pub bubbles: bool,
+    /// Sprache der Oberfläche. Ohne: Systemsprache (Standard).
+    pub lang: Option<Lang>,
+    /// Abschnitte in den Einstellungen aufgeklappt? Für neue Nutzer ist nur
+    /// „Aktualisierung“ offen.
+    pub look_open: bool,
+    pub update_open: bool,
+    pub hidden_open: bool,
 }
 
 impl Default for ViewPrefs {
     fn default() -> Self {
-        Self { scale: 1.0, gap: DEFAULT_GAP, expanded: false, accent: None, bubbles: true }
+        Self {
+            scale: 1.0,
+            gap: DEFAULT_GAP,
+            expanded: false,
+            accent: None,
+            bubbles: true,
+            lang: None,
+            look_open: false,
+            update_open: true,
+            hidden_open: false,
+        }
     }
 }
 
@@ -121,8 +140,13 @@ impl ViewPrefs {
     /// Liest `view.json`. Fehlende, kaputte oder unpassende Werte ergeben den Standard,
     /// jeder Wert für sich.
     pub fn parse(bytes: &[u8]) -> Self {
+        serde_json::from_slice::<Value>(bytes).map(|v| Self::from_value(&v)).unwrap_or_default()
+    }
+
+    /// Wie `parse`, aus schon gelesenem JSON (z. B. von der Oberfläche).
+    pub fn from_value(value: &Value) -> Self {
         let d = Self::default();
-        let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(bytes) else { return d };
+        let Value::Object(map) = value else { return d };
         let num = |k: &str, def: f64| map.get(k).and_then(Value::as_f64).unwrap_or(def);
         let flag = |k: &str, def: bool| map.get(k).and_then(Value::as_bool).unwrap_or(def);
         Self {
@@ -131,6 +155,10 @@ impl ViewPrefs {
             expanded: flag("expanded", d.expanded),
             accent: map.get("accent").and_then(Value::as_str).and_then(Rgb::parse),
             bubbles: flag("bubbles", d.bubbles),
+            lang: map.get("lang").and_then(Value::as_str).and_then(Lang::from_code),
+            look_open: flag("look_open", d.look_open),
+            update_open: flag("update_open", d.update_open),
+            hidden_open: flag("hidden_open", d.hidden_open),
         }
         .sanitized()
     }
@@ -172,7 +200,9 @@ mod tests {
     #[test]
     fn defaults() {
         let d = ViewPrefs::default();
-        assert_eq!(d, ViewPrefs { scale: 1.0, gap: 10.0, expanded: false, accent: None, bubbles: true });
+        assert_eq!((d.scale, d.gap, d.expanded, d.accent, d.bubbles, d.lang), (1.0, 10.0, false, None, true, None));
+        // Neue Nutzer: nur „Aktualisierung“ aufgeklappt
+        assert_eq!((d.look_open, d.update_open, d.hidden_open), (false, true, false));
         assert_eq!(ViewPrefs::parse(b""), d);
         assert_eq!(ViewPrefs::parse(b"kaputt"), d);
         assert_eq!(ViewPrefs::parse(b"[1, 2]"), d);
@@ -181,10 +211,18 @@ mod tests {
 
     #[test]
     fn each_value_on_its_own() {
-        let p = ViewPrefs::parse(br##"{"scale": "gross", "gap": 4, "expanded": true, "accent": "#FF8800", "bubbles": false}"##);
-        assert_eq!(p, ViewPrefs { scale: 1.0, gap: 4.0, expanded: true, accent: Some(Rgb(255, 136, 0)), bubbles: false });
-        let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "bubbles": 0, "neu": 1}"#);
-        assert_eq!(p, ViewPrefs { scale: 0.85, gap: 10.0, expanded: false, accent: None, bubbles: true });
+        let d = ViewPrefs::default();
+        let p = ViewPrefs::parse(br##"{"scale": "gross", "gap": 4, "expanded": true, "accent": "#FF8800", "bubbles": false, "lang": "en"}"##);
+        let want = ViewPrefs { gap: 4.0, expanded: true, accent: Some(Rgb(255, 136, 0)), bubbles: false, lang: Some(Lang::En), ..d };
+        assert_eq!(p, want);
+        let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "bubbles": 0, "neu": 1, "lang": "fr"}"#);
+        assert_eq!(p, ViewPrefs { scale: 0.85, ..d });
+        let p = ViewPrefs::parse(br#"{"lang": "de-AT", "look_open": true, "update_open": false, "hidden_open": true}"#);
+        let want = ViewPrefs { lang: Some(Lang::De), look_open: true, update_open: false, hidden_open: true, ..d };
+        assert_eq!(p, want);
+        assert_eq!(ViewPrefs::parse(br#"{"lang": null, "update_open": "nein"}"#), d);
+        assert_eq!(ViewPrefs::from_value(&serde_json::json!({"lang": "de"})).lang, Some(Lang::De));
+        assert_eq!(ViewPrefs::from_value(&serde_json::json!("de")), d);
     }
 
     #[test]
@@ -203,8 +241,21 @@ mod tests {
 
     #[test]
     fn save_and_load() {
-        let p = ViewPrefs { scale: 0.8, gap: 5.0, expanded: true, accent: Some(Rgb(1, 2, 254)), bubbles: false };
+        let p = ViewPrefs {
+            scale: 0.8,
+            gap: 5.0,
+            expanded: true,
+            accent: Some(Rgb(1, 2, 254)),
+            bubbles: false,
+            lang: Some(Lang::De),
+            look_open: true,
+            update_open: false,
+            hidden_open: true,
+        };
         assert_eq!(ViewPrefs::parse(&p.to_json()), p);
+        let d = ViewPrefs::default();
+        assert_eq!(ViewPrefs::parse(&d.to_json()), d);
+        assert!(String::from_utf8(d.to_json()).unwrap().contains("\"lang\": null"));
         assert!(String::from_utf8(p.to_json()).unwrap().contains("\"#0102fe\""));
     }
 

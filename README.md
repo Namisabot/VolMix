@@ -8,7 +8,7 @@ VolMix sets the volume of every app on your Mac separately and can mute any app.
 It lives in the menu bar: one click on its icon opens floating glass bubbles in the
 style of macOS Tahoe:
 
-- **Ton (Sound):** overall volume, mute button and the choice of output device
+- **Sound:** overall volume, mute button and the choice of output device
   (for example speakers, headphones or a display)
 - **System:** system sounds, alerts, Finder, Activity Monitor and other macOS
   services in one entry
@@ -31,8 +31,9 @@ that it does not put load on your Mac.
 - The first time you turn an app down, macOS asks once for permission to record
   system audio ("System Audio Recording Only"). VolMix needs this to make an app
   quieter. Nothing is recorded or saved.
-- The app's interface is in German. The German labels are given below with their
-  English meaning.
+- English and German: VolMix follows the language of your Mac (see
+  [Language](#language)). Version 0.6.0 and older are German only, so the German
+  labels are given below in brackets.
 
 ## Hiding and showing apps
 
@@ -40,8 +41,8 @@ You can hide apps you don't want to control:
 
 - **Hide:** in the app's bubble, click the small crossed-out eye next to the
   percentage. The app disappears from the list right away.
-- **Show again:** click **⋯** in the Sound bubble, then click "Ausgeblendete Apps"
-  (hidden apps) to expand the list. It shows every hidden app, also ones that are not
+- **Show again:** click **⋯** in the Sound bubble, then click **Hidden apps**
+  („Ausgeblendete Apps“) to expand the list. It shows every hidden app, also ones that are not
   running right now. Click an app to bring it back.
 
 A hidden app keeps its volume and its mute setting. VolMix remembers your choice,
@@ -53,7 +54,7 @@ New in version 0.7.0. Each app can play on its own device, for example music on
 external speakers and everything else on the Mac.
 
 - Click the small device symbol between the eye and the percentage in the app's
-  bubble. A list opens with **Systemausgabe** (system output, the default) and every
+  bubble. A list opens with **System output** („Systemausgabe“, the default) and every
   connected output device. Click a device to send the app's sound there.
 - The symbol turns the slider color while the app has its own device. A red dot means
   the device is not connected right now; until it is back, the app plays on the system
@@ -63,7 +64,7 @@ external speakers and everything else on the Mac.
 - Bluetooth devices such as AirPods add a noticeable delay, so sound may lag a little
   behind video. If that matters, choose the device for the whole Mac in the Sound
   bubble instead.
-- **Ausgabe pro App merken** (remember output per app) in the **⋯** settings, default
+- **Remember output per app** („Ausgabe pro App merken“) in the **⋯** settings, default
   on: VolMix keeps each app's device, also after the app or VolMix restarts. When it is
   off, a choice only lasts while the app is running.
 - An app on its own device always runs through VolMix, also at 100 %. When VolMix
@@ -76,35 +77,47 @@ bubble, so you see every change right away.
 
 - **Collapse and expand:** the small arrow at the bottom of the Sound bubble shows the
   app list (arrow down) or hides it (arrow up). At first the list is collapsed, so that
-  VolMix only shows "Ton", like the volume control of macOS. VolMix remembers how you
+  VolMix only shows "Sound", like the volume control of macOS. VolMix remembers how you
   left it.
-- **Size and spacing:** click **⋯** in the Sound bubble. Under "Darstellung"
-  (appearance), **Größe** (size) makes the bubbles smaller or larger (70 to 120 %) and
-  **Abstand** (spacing) sets the space between them and to the menu bar. The window always stays on the
+- **Size and spacing:** click **⋯** in the Sound bubble and expand **Appearance**
+  („Darstellung“). **Size** („Größe“) makes the bubbles smaller or larger (70 to 120 %)
+  and **Spacing** („Abstand“) sets the space between them and to the menu bar. The window always stays on the
   screen; if it doesn't fit, the list scrolls.
-- **Color:** also under "Darstellung", **Farbe wählen…** (choose color) opens a color
-  wheel. The sliders show the color right away, **OK** keeps it. **Standard**
-  (default) brings back the lavender.
-- **Bubbles:** this switch turns the glass background behind the volume bubbles off
+- **Color:** also under **Appearance**, **Choose color…** („Farbe wählen…“) opens a
+  color wheel. The sliders show the color right away, **OK** keeps it. **Default**
+  („Standard“) brings back the lavender.
+- **Bubbles:** this switch (also under **Appearance**) turns the glass background behind the volume bubbles off
   and on. When it is off, you only see the sliders, icons and text, with a soft shadow
   so they stay readable on any background.
+- **Expandable sections:** from version 0.7.0, **Appearance** and **Updates** in the
+  settings can be expanded and collapsed with a click on their title. At first only
+  **Updates** is open. VolMix remembers how you left them.
+
+## Language
+
+New in version 0.7.0. VolMix speaks English and German. By default it uses the
+language of your Mac: the first language in System Settings → General → Language &
+Region that VolMix knows, otherwise English. To choose one yourself, click **⋯** in the
+Sound bubble, then **Language** („Sprache“), and pick **System language**,
+**Deutsch** or **English**. The change applies right away, also to the menu at the
+menu bar icon, and VolMix remembers it.
 
 ## Automatic updates
 
 From version 0.6.0 on, VolMix looks for new versions on its own: one minute after it
 starts and then every 6 hours. Every update is signed, and VolMix only installs
 updates with a valid signature. You can change this in the **⋯** settings under
-"Aktualisierung" (updates):
+**Updates** („Aktualisierung“):
 
-- **Automatisch aktualisieren** (update automatically, default: on): looks for and
+- **Update automatically** („Automatisch aktualisieren“, default: on): looks for and
   downloads new versions on its own. When it is off, VolMix only looks when you click
-  **Jetzt suchen** (check now).
-- **Sofort installieren** (install right away; only shown when automatic updates are
+  **Check now** („Jetzt suchen“).
+- **Install right away** („Sofort installieren“; only shown when automatic updates are
   on, default: off): when it is on, VolMix installs an update right away and restarts
   as soon as its window is closed and no app that you turned down is playing sound.
   When it is off, VolMix only downloads the update and asks at the top of the window
   whether to install it.
-- **Auch Testversionen** (also test versions, default: off): also gets the
+- **Include test versions** („Auch Testversionen“, default: off): also gets the
   [test versions](https://github.com/Namisabot/VolMix/releases/tag/snapshot) that are
   made after every change.
 
@@ -117,7 +130,7 @@ on the right device. When you set it back, the routing is removed again.
 
 Saved volumes are kept in `~/Library/Application Support/VolMix/volumes.json`. Next to
 it are hidden apps in `hidden.json`, the output device per app in `outputs.json` (from 0.7.0),
-the look in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
+the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
 and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).
 
@@ -144,7 +157,7 @@ installation steps of each release.
 Want to try the latest state? After every change a
 [test version](https://github.com/Namisabot/VolMix/releases/tag/snapshot) is published
 automatically (marked as "Pre-release"). It is replaced with every change and shows
-"Testversion" and its commit in the **⋯** settings. With the **Auch Testversionen**
+"Test version" and its commit in the **⋯** settings. With the **Include test versions**
 switch, test versions arrive automatically.
 
 ## Development

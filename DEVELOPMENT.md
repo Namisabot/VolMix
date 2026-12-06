@@ -11,8 +11,23 @@ install it is in the [README](README.md).
 | `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons) |
 | `src-tauri/` | The menu bar app (Tauri 2) |
 | `ui/` | The interface (HTML/CSS/JavaScript) |
+| `locales/` | All texts of the interface, one file per language (`de.json`, `en.json`) |
 | `fuzz/` | Random tests (fuzzing) for `volmix-core`, with its own Cargo workspace |
 | `.github/` | Workflows, Dependabot, Codecov and the texts for releases |
+
+## Texts and languages
+
+Every text the app shows lives in `locales/<language>.json`: one key per text, with
+placeholders in braces such as `{name}`. `volmix-core/src/i18n.rs` loads the files and
+picks the language (the one chosen in the settings, otherwise the first language of the
+Mac that VolMix knows, otherwise English). The interface gets the whole table from the
+app; in `ui/index.html` the elements only carry keys (`data-i18n`, `data-i18n-title`,
+`data-i18n-label`), and `ui/main.js` uses `t("key", { name })`.
+
+To add a language, copy `locales/en.json`, translate the texts (keep the keys and
+placeholders), and add the language to `Lang` in `volmix-core/src/i18n.rs`. The unit
+tests check that every language has the same keys and placeholders as English, that
+every key the interface or the app uses exists, and that no text is left unused.
 
 ## Building it yourself
 
@@ -66,8 +81,8 @@ Every Monday Dependabot suggests grouped updates for the Rust crates (also in
 - **Test version:** after every change on `main`, `build.yml` publishes the
   pre-release [`snapshot`](https://github.com/Namisabot/VolMix/releases/tag/snapshot)
   with the `.dmg`. It replaces the previous one every time and never pushes aside the
-  official version ("Latest"). `VOLMIX_BUILD` is set for that build, so the app shows
-  "Testversion" and the commit in its settings. The text is in
+  official version ("Latest"). `VOLMIX_COMMIT` is set for that build, so the app shows
+  "Test version" and the commit in its settings. The text is in
   `.github/snapshot-notes.md`.
 - **Test version numbers:** `<version>-snapshot.<run>`, for example
   `0.6.0-snapshot.57`. If the version from `tauri.conf.json` has already been

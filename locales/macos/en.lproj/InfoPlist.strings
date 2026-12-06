@@ -1,0 +1,2 @@
+/* Asked by macOS the first time an app is turned down */
+"NSAudioCaptureUsageDescription" = "VolMix needs access to the sound of other apps to set their volume separately. Nothing is recorded or saved.";

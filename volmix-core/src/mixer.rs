@@ -247,7 +247,9 @@ impl<B: Backend> Mixer<B> {
                 let count = self.failures.get(&g.key).map_or(0, |f| f.count) + 1;
                 self.failures.insert(g.key.clone(), Failure { at: self.backend.now(), count });
                 let name = self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key));
-                self.errors.insert(g.key.clone(), format!("„{name}“ lässt sich gerade nicht regeln ({e})."));
+                let detail = e.to_string();
+                let text = crate::i18n::text("error.cantControl", &[("name", &name), ("detail", &detail)]);
+                self.errors.insert(g.key.clone(), text);
             }
         }
     }
@@ -609,7 +611,8 @@ mod tests {
         assert_eq!(m.backend().attempts_for("a.app"), 1);
         assert!(m.is_failing("a.app"));
         let err = m.error().unwrap();
-        assert!(err.contains("„A“") && err.contains("Absicht"), "{err}");
+        // Sprache wie eingestellt: der Name der App und der Grund stehen auf jeden Fall drin
+        assert!(err.contains("A") && err.contains("Absicht") && err.len() > 20, "{err}");
 
         // 120 Sekunden lang jede Sekunde ein Durchgang: ohne Pausen wären das 120 Versuche.
         for _ in 0..120 {

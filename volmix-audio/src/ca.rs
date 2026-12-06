@@ -17,7 +17,8 @@ pub struct CaError {
 
 impl std::fmt::Display for CaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} fehlgeschlagen: {}", self.what, volmix_core::device::status_text(self.status))
+        // Ohne Worte in einer Sprache: Name des Aufrufs und Fehlercode
+        write!(f, "{}: {}", self.what, volmix_core::device::status_text(self.status))
     }
 }
 
@@ -143,7 +144,7 @@ pub fn device_by_uid(uid: &str) -> Result<AudioObjectID, CaError> {
         get_vec(kAudioObjectSystemObject as AudioObjectID, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal)?;
     ids.into_iter()
         .find(|&id| device_uid(id).is_ok_and(|u| u == uid))
-        .ok_or(CaError { what: "Ausgabegerät nicht gefunden", status: kAudioHardwareBadDeviceError as OSStatus })
+        .ok_or(CaError { what: "kAudioDevicePropertyDeviceUID", status: kAudioHardwareBadDeviceError as OSStatus })
 }
 
 // Die Auswertung in volmix-core setzt dieses Speicher-Layout voraus.

@@ -1,0 +1,2 @@
+/* Frage von macOS beim ersten Leiserstellen einer App */
+"NSAudioCaptureUsageDescription" = "VolMix braucht Zugriff auf den Ton anderer Apps, um deren Lautstärke einzeln zu regeln. Es wird nichts aufgenommen oder gespeichert.";

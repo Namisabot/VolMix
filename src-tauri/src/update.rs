@@ -30,7 +30,8 @@ pub enum Phase {
     Installing { version: String },
     /// Installiert, wird mit dem nächsten Neustart von VolMix aktiv
     Installed { version: String },
-    Failed { message: String },
+    /// Fehlgeschlagen; `detail` ist der Grund (die Oberfläche setzt ihn in ihren Satz)
+    Failed { detail: String },
 }
 
 #[derive(Serialize)]
@@ -169,7 +170,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
     };
     u.set_phase(match result {
         Ok(p) => p,
-        Err(e) if manual => Phase::Failed { message: friendly(&e) },
+        Err(e) if manual => Phase::Failed { detail: e },
         Err(_) => Phase::Idle,
     });
     u.running.store(false, Ordering::SeqCst);
@@ -216,7 +217,7 @@ pub fn install_pending(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let Some((update, bytes)) = lock(&u.pending).take() else {
-        return Err("Kein geladenes Update gefunden.".into());
+        return Err(volmix_core::i18n::text("update.nothingLoaded", &[]));
     };
     let version = update.version.clone();
     u.set_phase(Phase::Installing { version: version.clone() });
@@ -228,14 +229,14 @@ pub fn install_pending(app: &AppHandle) -> Result<(), String> {
         }
         Err(e) => {
             let message = friendly(&e);
-            u.set_phase(Phase::Failed { message: message.clone() });
+            u.set_phase(Phase::Failed { detail: e });
             Err(message)
         }
     }
 }
 
 fn friendly(e: &str) -> String {
-    format!("Update fehlgeschlagen: {e}")
+    volmix_core::i18n::text("update.failedWith", &[("detail", e)])
 }
 
 /// Im Hintergrund: eine Minute nach dem Start und dann alle 6 Stunden suchen. Ein ohne

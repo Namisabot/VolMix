@@ -96,7 +96,10 @@ impl Mixer {
                 // Umleitungen sofort auf das neue Gerät umbauen.
                 self.refresh();
             }
-            Err(e) => self.inner.set_output_error(Some(format!("Ausgabegerät: {e}"))),
+            Err(e) => {
+                let detail = e.to_string();
+                self.inner.set_output_error(Some(volmix_core::i18n::text("error.outputDevice", &[("detail", &detail)])));
+            }
         }
     }
 

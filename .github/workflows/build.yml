@@ -95,7 +95,7 @@ jobs:
           BUNDLE: ${{ steps.version.outputs.bundle }}
         run: |
           # Testversionen zeigen im ⋯-Menü, von welchem Stand sie sind.
-          if [[ "$SNAPSHOT" == "true" ]]; then export VOLMIX_BUILD="Testversion ${GITHUB_SHA::7}"; fi
+          if [[ "$SNAPSHOT" == "true" ]]; then export VOLMIX_COMMIT="${GITHUB_SHA::7}"; fi
           CONFIG=$(jq -n --arg v "$VERSION" '{ version: $v }')
           # macOS erwartet als Build-Nummer nur Zahlen (z. B. 0.6.1.57).
           if [[ -n "$BUNDLE" ]]; then

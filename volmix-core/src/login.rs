@@ -105,7 +105,7 @@ pub fn set_enabled(
     installed: bool,
 ) -> Result<(), String> {
     if enabled && !installed {
-        return Err("Bitte VolMix zuerst in den Ordner „Programme“ ziehen und von dort öffnen.".into());
+        return Err(crate::i18n::text("error.moveToApplications", &[]));
     }
     prefs.login_default_done = true;
     if enabled {

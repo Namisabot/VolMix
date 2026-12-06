@@ -6,13 +6,18 @@ use std::path::PathBuf;
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSScreen, NSWindow};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSLocale, NSPoint, NSRect, NSSize};
 use tauri::{LogicalSize, WebviewWindow};
 use volmix_core::view::{Anchor, Area, Frame};
-pub use volmix_core::view::{Rgb, ViewPrefs};
+pub use volmix_core::view::ViewPrefs;
 
 fn path() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("VolMix").join("view.json"))
+}
+
+/// Die Sprachen aus den Systemeinstellungen, die bevorzugte zuerst (z. B. „de-DE“, „en-US“).
+pub fn system_languages() -> Vec<String> {
+    NSLocale::preferredLanguages().iter().map(|s| s.to_string()).collect()
 }
 
 pub fn load() -> ViewPrefs {

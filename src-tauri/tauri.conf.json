@@ -45,6 +45,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.2",
+      "files": {
+        "Resources/de.lproj": "../locales/macos/de.lproj",
+        "Resources/en.lproj": "../locales/macos/en.lproj"
+      },
       "signingIdentity": "-",
       "hardenedRuntime": false
     }

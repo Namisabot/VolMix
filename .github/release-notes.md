@@ -2,13 +2,15 @@
 
 - **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **Systemausgabe** (system output) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
 - **Remember or not:** the switch **Ausgabe pro App merken** (remember output per app) in the **⋯** settings decides whether VolMix keeps each app's device (default) or only while the app is running.
-- Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble ("Ton") instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
+- Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
+- **English and German:** VolMix now follows the language of your Mac. Under **⋯** → **Language** you can choose **System language**, **Deutsch** or **English**.
+- **Tidier settings:** **Appearance** and **Updates** can be expanded and collapsed with a click on their title. At first only **Updates** is open, and VolMix remembers how you leave them.
 
-The app's interface is in German. Labels are given in **bold** with their English meaning.
+If your VolMix is still in German, the steps below give the German labels in brackets.
 
 ## How to install this version
 
-1. If VolMix is running: in the Sound bubble click **⋯** → **VolMix beenden** (quit VolMix), or right-click the icon in the menu bar.
+1. If VolMix is running: in the Sound bubble click **⋯** → **Quit VolMix** („VolMix beenden“), or right-click the icon in the menu bar.
 2. Under **Assets** below, click the file **VolMix_…_aarch64.dmg**. It lands in your "Downloads" folder.
 3. Double-click the file. In the window that opens, drag **VolMix** onto the **Applications** folder. If your Mac asks whether to replace the old version: **Replace**. Please don't start VolMix directly from this window, always from "Applications".
 4. Close the window and eject the mounted "VolMix" disk (in the Finder sidebar, click ⏏ next to "VolMix").
