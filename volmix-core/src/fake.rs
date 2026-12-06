@@ -7,11 +7,15 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::dsp::{self, Route, RAMP_STEP};
-use crate::grouping::{self, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
+use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
 use crate::mixer::{Backend, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
-use crate::setting::{self, Setting, Store};
+use crate::setting::{self, Output, Setting, Store};
 use crate::view::{self, ViewPrefs};
 use crate::{abl, device, instance};
+
+/// Ausgabegeräte der simulierten Welt: Lautsprecher (anfangs die Systemausgabe) und
+/// weitere, die sich an- und abstecken lassen.
+pub const DEVICES: [&str; 5] = ["Lautsprecher", "Gerät 0", "Gerät 1", "Gerät 2", "Kopfhörer"];
 
 pub const OWN_PID: i32 = 1;
 pub const OWN_BUNDLE: &str = "com.namisabot.volmix";
@@ -71,6 +75,8 @@ pub struct FakeBackend {
     pub apps: Vec<FakeApp>,
     pub procs: Vec<FakeProc>,
     pub output_uid: String,
+    /// Angeschlossene Ausgabegeräte (die Systemausgabe zählt immer dazu).
+    pub devices: Vec<String>,
     /// Schlüssel, für die das Bauen einer Umleitung fehlschlägt.
     pub failing: HashSet<String>,
     /// Alle Umleitungen schlagen fehl (z. B. fehlende Erlaubnis).
@@ -94,6 +100,7 @@ impl FakeBackend {
             apps: Vec::new(),
             procs: Vec::new(),
             output_uid: "Lautsprecher".into(),
+            devices: Vec::new(),
             failing: HashSet::new(),
             fail_all: false,
             attempts: HashMap::new(),
@@ -184,6 +191,14 @@ impl Backend for FakeBackend {
         self.output_uid.clone()
     }
 
+    fn output_uids(&mut self) -> Vec<String> {
+        let mut v = self.devices.clone();
+        if !v.contains(&self.output_uid) {
+            v.push(self.output_uid.clone());
+        }
+        v
+    }
+
     fn app_name(&mut self, pid: i32) -> Option<String> {
         self.apps.iter().find(|a| a.pid == pid).map(|a| a.name.clone()).filter(|n| !n.is_empty())
     }
@@ -196,15 +211,18 @@ impl Backend for FakeBackend {
         Some("system-icon".into())
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32) -> Result<FakeTap, String> {
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<FakeTap, String> {
         *self.attempts.entry(key.to_string()).or_default() += 1;
         if self.fail_all || self.failing.contains(key) {
             return Err("Absicht: Test-Fehler".into());
         }
+        if !self.output_uids().iter().any(|u| u == output_uid) {
+            return Err(format!("Gerät {output_uid} fehlt"));
+        }
         self.live.fetch_add(1, Ordering::SeqCst);
         Ok(FakeTap {
             objects: objects.to_vec(),
-            output_uid: self.output_uid.clone(),
+            output_uid: output_uid.to_string(),
             gain: AtomicU32::new(gain.to_bits()),
             live: self.live.clone(),
         })
@@ -235,6 +253,10 @@ pub enum Op {
     Hide(u8, bool),
     /// Anderes Ausgabegerät
     Output(u8),
+    /// Eigenes Ausgabegerät der App (0: Systemausgabe)
+    AppOutput(u8, u8),
+    /// Gerät an- oder abstecken
+    Plug(u8, bool),
     /// Umleitungen dieser App schlagen fehl bzw. klappen wieder
     Break(u8, bool),
     BreakAll(bool),
@@ -246,7 +268,7 @@ impl Op {
     /// Aus drei beliebigen Bytes (für Zufallstests).
     pub fn decode(tag: u8, a: u8, b: u8) -> Op {
         let on = b & 1 == 1;
-        match tag % 12 {
+        match tag % 14 {
             0 => Op::Launch(a),
             1 => Op::Quit(a),
             2 => Op::StartAudio(a),
@@ -258,6 +280,8 @@ impl Op {
             8 => Op::Output(a),
             9 => Op::Break(a, on),
             10 => Op::BreakAll(on),
+            11 => Op::AppOutput(a, b),
+            12 => Op::Plug(a, on),
             _ => Op::Tick(b),
         }
     }
@@ -345,6 +369,7 @@ impl World {
         b.add_app(2, Some(OWN_BUNDLE), false, "VolMix (alte Kopie)");
         b.add_proc(2, 2, OWN_BUNDLE, true);
         b.add_proc(3, 3, "com.apple.systemsoundserverd", false);
+        b.devices = DEVICES.iter().map(|d| d.to_string()).collect();
         let mixer = Mixer::new(b, Store::open(None), OWN_PID, OWN_BUNDLE);
         Self { mixer, slots, running: vec![false; slots as usize], next_helper: 50_000 }
     }
@@ -427,6 +452,22 @@ impl World {
                 self.mixer.set_hidden(&key, on);
             }
             Op::Output(d) => self.mixer.backend_mut().output_uid = format!("Gerät {}", d % 3),
+            Op::AppOutput(s, d) => {
+                let key = Self::key(self.slot(s));
+                let output = match d as usize % (DEVICES.len() + 1) {
+                    0 => None,
+                    i => Some(Output { uid: DEVICES[i - 1].to_string(), name: format!("Name {i}") }),
+                };
+                self.mixer.set_output(&key, output);
+            }
+            Op::Plug(d, on) => {
+                let uid = DEVICES[d as usize % DEVICES.len()].to_string();
+                let devices = &mut self.mixer.backend_mut().devices;
+                devices.retain(|u| *u != uid);
+                if on {
+                    devices.push(uid);
+                }
+            }
             Op::Break(s, on) => {
                 let key = Self::key(self.slot(s));
                 let failing = &mut self.mixer.backend_mut().failing;
@@ -480,7 +521,7 @@ impl World {
         for g in m.groups() {
             if let Some(t) = m.tap(&g.key) {
                 let s = m.store().get(&g.key);
-                if s.is_neutral() || g.objects.is_empty() {
+                if (s.is_neutral() && m.store().output(&g.key).is_none()) || g.objects.is_empty() {
                     return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
                 }
                 if (t.gain() - s.gain()).abs() > 1e-6 {
@@ -502,12 +543,40 @@ impl World {
                 if t.objects() != g.objects.as_slice() {
                     return Err(format!("{}: Umleitung zeigt auf alte Prozesse", g.key));
                 }
-                if t.output_uid() != m.backend().output_uid {
-                    return Err(format!("{}: Umleitung auf altes Ausgabegerät", g.key));
+                if t.output_uid() != self.target(&g.key) {
+                    return Err(format!("{}: Umleitung auf {} statt {}", g.key, t.output_uid(), self.target(&g.key)));
+                }
+            }
+            if m.tap(&g.key).is_some() && !self.needs_tap(g) {
+                return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
+            }
+        }
+        // Ein eigenes Gerät gilt als verbunden, genau wenn es angeschlossen ist.
+        for a in m.apps() {
+            if let Some(o) = &a.output {
+                let plugged = m.backend().devices.contains(&o.uid) || m.backend().output_uid == o.uid;
+                if o.connected != plugged {
+                    return Err(format!("{}: {} als verbunden={} gemeldet", a.key, o.uid, o.connected));
                 }
             }
         }
         Ok(())
+    }
+
+    /// Wohin der Ton einer App jetzt gehört: eigenes Gerät, wenn angeschlossen, sonst
+    /// die Systemausgabe.
+    pub fn target(&self, key: &str) -> String {
+        let b = self.mixer.backend();
+        match self.mixer.store().output(key) {
+            Some(o) if b.devices.contains(&o.uid) || b.output_uid == o.uid => o.uid.clone(),
+            _ => b.output_uid.clone(),
+        }
+    }
+
+    /// Braucht die App gerade eine Umleitung (leiser, stumm oder auf einem eigenen Gerät)?
+    fn needs_tap(&self, g: &AppGroup) -> bool {
+        let s = self.mixer.store().get(&g.key);
+        !g.objects.is_empty() && (!s.is_neutral() || self.target(&g.key) != self.mixer.backend().output_uid)
     }
 
     /// Ruhephase ohne Fehler: Danach muss jede App, die eine Umleitung braucht, eine haben.
@@ -519,7 +588,7 @@ impl World {
         }
         let m = &self.mixer;
         for g in m.groups() {
-            if !m.store().get(&g.key).is_neutral() && !g.objects.is_empty() && m.tap(&g.key).is_none() {
+            if self.needs_tap(g) && m.tap(&g.key).is_none() {
                 return Err(format!("{}: keine Umleitung nach der Ruhephase", g.key));
             }
         }
@@ -653,6 +722,18 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     }
     if setting::parse_hidden(&store.hidden_json()) != hidden {
         return Err("ausgeblendete Apps nach Speichern verändert".into());
+    }
+    // Eigene Ausgabegeräte (outputs.json): dieselbe Prüfung.
+    let outputs = setting::parse_outputs(data);
+    for (key, o) in &outputs {
+        if key.is_empty() || o.uid.is_empty() || o.name.is_empty() {
+            return Err(format!("unvollständiges Ausgabegerät {key:?}: {o:?}"));
+        }
+        store.set_output(key, Some(o.clone()));
+    }
+    let saved = setting::parse_outputs(&store.outputs_json());
+    if outputs.iter().any(|(k, o)| saved.get(k) != Some(o)) {
+        return Err("Ausgabegeräte nach Speichern verändert".into());
     }
 
     // 3. Darstellung (view.json): immer in den Grenzen, und Speichern ändert nichts.
@@ -871,17 +952,20 @@ mod tests {
         }
         check_settings(br#"{"a":{"volume":0.5,"muted":false},"b":{"volume":1,"muted":true}}"#).unwrap();
         check_settings(br#"{"spotify":"Spotify","":"leer","x":3}"#).unwrap();
+        check_settings(br#"{"a":{"uid":"bt","name":"Box"},"b":{"uid":""},"c":{"uid":"x","name":4}}"#).unwrap();
         check_device_data(&[0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0]).unwrap();
         check_device_data(b"who?").unwrap();
     }
 
     #[test]
     fn decode_covers_all_ops() {
-        let ops: Vec<Op> = (0..12u8).map(|t| Op::decode(t, 3, 1)).collect();
+        let ops: Vec<Op> = (0..14u8).map(|t| Op::decode(t, 3, 1)).collect();
         assert_eq!(ops[0], Op::Launch(3));
         assert_eq!(ops[4], Op::Playing(3, true));
         assert_eq!(ops[5], Op::Volume(3, 1));
-        assert_eq!(ops[11], Op::Tick(1));
+        assert_eq!(ops[11], Op::AppOutput(3, 1));
+        assert_eq!(ops[12], Op::Plug(3, true));
+        assert_eq!(ops[13], Op::Tick(1));
         assert_eq!(ops_from_bytes(&[1, 2, 3, 4, 5, 6, 7]).count(), 2);
     }
 

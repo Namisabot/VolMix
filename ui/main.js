@@ -103,6 +103,11 @@ const moreList = document.getElementById("moreList");
 function closeDrawers() {
   out.list.hidden = true;
   side.hidden = true;
+  for (const r of rows.values()) {
+    r.outList.hidden = true;
+    r.outBtn.classList.remove("active");
+    r.outBtn.setAttribute("aria-expanded", "false");
+  }
   showWheel(false);
   out.btn.classList.remove("active");
   moreBtn.classList.remove("active");
@@ -522,11 +527,12 @@ function makeRow(app) {
   el.innerHTML = `
     ${app.icon ? `<img class="app-icon" alt="" src="${app.icon}">` : `<div class="app-icon placeholder"></div>`}
     <div class="app-main">
-      <div class="app-head"><span class="app-name"></span><button class="hide-btn" title="Ausblenden">${ICONS.eyeOff}</button><span class="pct"></span></div>
+      <div class="app-head"><span class="app-name"></span><button class="hide-btn" title="Ausblenden">${ICONS.eyeOff}</button><button class="out-btn" aria-expanded="false"></button><span class="pct"></span></div>
       <div class="slider-row">
         <button class="icon-btn mute"></button>
         <input type="range" min="0" max="100" step="1">
       </div>
+      <div class="drawer app-out" hidden></div>
     </div>`;
   const r = {
     el,
@@ -535,7 +541,19 @@ function makeRow(app) {
     pct: el.querySelector(".pct"),
     mute: el.querySelector(".mute"),
     slider: el.querySelector("input"),
+    outBtn: el.querySelector(".out-btn"),
+    outList: el.querySelector(".app-out"),
   };
+  // Eigenes Ausgabegerät: Liste unter dem Regler auf- und zuklappen
+  r.outBtn.addEventListener("click", () => {
+    const open = r.outList.hidden;
+    closeDrawers();
+    r.outList.hidden = !open;
+    r.outBtn.classList.toggle("active", open);
+    r.outBtn.setAttribute("aria-expanded", String(open));
+    if (open) paintAppOutputs(r);
+    fitWindow(false);
+  });
   r.slider.setAttribute("aria-label", "Lautstärke " + app.name);
   const hideBtn = el.querySelector(".hide-btn");
   hideBtn.setAttribute("aria-label", app.name + " ausblenden");
@@ -576,11 +594,66 @@ function paintRow(r) {
   r.mute.innerHTML = speakerIcon(a.muted, a.volume);
   r.mute.title = a.muted ? "Ton einschalten" : "Stumm schalten";
   r.el.classList.toggle("muted", a.muted);
+  paintOutButton(r);
   const isSystem = a.key === "system";
   r.el.classList.toggle("idle", !a.playing && !isSystem);
   r.el.title = isSystem
     ? "Systemtöne, Hinweise und andere macOS-Dienste"
     : a.playing ? "" : "Spielt gerade keinen Ton ab. Die Einstellung gilt, sobald die App Ton ausgibt.";
+}
+
+// ---------- Eigenes Ausgabegerät pro App ----------
+// Ohne eigenes Gerät spielt die App auf der Systemausgabe (Auswahl in „Ton“).
+// AirPlay-Geräte fehlen in der Liste: macOS lässt sie dafür nicht zuverlässig zu.
+function systemDevice() {
+  const s = out.state;
+  return s && s.devices.find((d) => d.id === s.current);
+}
+function deviceKind(uid) {
+  const d = out.state && out.state.devices.find((x) => x.uid === uid);
+  return d ? d.kind : "other";
+}
+function paintOutButton(r) {
+  const o = r.app.output;
+  const sys = systemDevice();
+  const b = r.outBtn;
+  b.innerHTML = ICONS[o ? deviceKind(o.uid) : sys ? sys.kind : "other"] || ICONS.other;
+  b.classList.toggle("custom", !!o && o.connected);
+  b.classList.toggle("missing", !!o && !o.connected);
+  const label = !o
+    ? "Ausgabe: Systemausgabe" + (sys ? " (" + sys.name + ")" : "")
+    : o.connected
+      ? "Ausgabe: " + o.name
+      : "„" + o.name + "“ ist nicht verbunden. Bis dahin spielt die App auf der Systemausgabe.";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+}
+function paintAppOutputs(r) {
+  const a = r.app;
+  const o = a.output;
+  const sys = systemDevice();
+  const item = (icon, name, hint, current, uid) => {
+    const b = document.createElement("button");
+    b.className = "drawer-item" + (current ? " current" : "");
+    b.innerHTML = `<span class="item-icon">${icon}</span><span class="item-name"><span></span>${hint ? '<span class="item-hint"></span>' : ""}</span>`;
+    b.querySelector(".item-name span").textContent = name;
+    if (hint) b.querySelector(".item-hint").textContent = hint;
+    b.addEventListener("click", async () => {
+      closeDrawers();
+      const dev = out.state && out.state.devices.find((d) => d.uid === uid);
+      r.app.output = uid ? { uid, name: dev ? dev.name : name, connected: true } : null;
+      paintOutButton(r);
+      try { await invoke("set_app_output", { key: a.key, uid }); } catch (e) { flashError(String(e)); }
+      refresh();
+    });
+    return b;
+  };
+  const items = [item(ICONS[sys ? sys.kind : "other"] || ICONS.other, "Systemausgabe", sys ? sys.name : "", !o, null)];
+  for (const d of (out.state ? out.state.devices : []).filter((d) => d.kind !== "airplay")) {
+    items.push(item(ICONS[d.kind] || ICONS.other, d.name, "", !!o && o.uid === d.uid, d.uid));
+  }
+  if (o && !o.connected) items.push(item(ICONS.other, o.name, "nicht verbunden", true, o.uid));
+  r.outList.replaceChildren(...items);
 }
 
 // ---------- Ausgeblendete Apps (im ⋯-Menü) ----------
@@ -660,6 +733,7 @@ async function refreshInner() {
     if (!held(app.key)) r.app = app;
     else r.app.playing = app.playing;
     paintRow(r);
+    if (!r.outList.hidden) paintAppOutputs(r);
     if (reorder || !r.el.isConnected) list.append(r.el);
   }
   reorder = false;

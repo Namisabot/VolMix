@@ -77,9 +77,11 @@ fn obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
 }
 
 impl AppTap {
-    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32) -> Result<Self, CaError> {
-        let out_dev = ca::default_output_device()?;
-        let output_uid = ca::device_uid(out_dev)?;
+    /// Umleitung für die Prozesse einer App, ausgegeben auf dem Gerät `output_uid`
+    /// (die Systemausgabe oder ein eigenes Gerät der App).
+    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32, output_uid: &str) -> Result<Self, CaError> {
+        let out_dev = ca::device_by_uid(output_uid)?;
+        let output_uid = output_uid.to_string();
         // Im Eingang des Aggregate Devices stehen zuerst die Eingänge des Geräts, dann der Tap.
         let skip_in = ca::channel_count(out_dev, kAudioObjectPropertyScopeInput) as usize;
         let route = Route::from_preferred(ca::preferred_stereo(out_dev));

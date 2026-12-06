@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::grouping::{self, AppGroup, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
-use crate::setting::{Setting, Store};
+use crate::setting::{Output, Setting, Store};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppInfo {
@@ -22,6 +22,17 @@ pub struct AppInfo {
     pub muted: bool,
     /// Spielt die App gerade Ton ab?
     pub playing: bool,
+    /// Eigenes Ausgabegerät (`None`: Systemausgabe)
+    pub output: Option<AppOutput>,
+}
+
+/// Das eigene Ausgabegerät einer App für die Oberfläche.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AppOutput {
+    pub uid: String,
+    pub name: String,
+    /// Ist das Gerät gerade da? Sonst spielt die App auf der Systemausgabe.
+    pub connected: bool,
 }
 
 /// Eine ausgeblendete App für das ⋯-Menü.
@@ -51,11 +62,14 @@ pub trait Backend: ProcEnv {
     fn regular_apps(&mut self) -> Vec<(Option<String>, i32)>;
     /// UID des aktuellen Ausgabegeräts (leer, wenn keins da ist).
     fn default_output_uid(&mut self) -> String;
+    /// UIDs aller Ausgabegeräte, die gerade da sind.
+    fn output_uids(&mut self) -> Vec<String>;
     fn app_name(&mut self, pid: i32) -> Option<String>;
     fn app_icon(&mut self, pid: i32) -> Option<String>;
     fn system_icon(&mut self) -> Option<String>;
-    /// Baut eine Umleitung für die Prozess-Objekte einer App.
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32) -> Result<Self::Tap, String>;
+    /// Baut eine Umleitung für die Prozess-Objekte einer App, die auf dem Gerät
+    /// `output_uid` ausgibt.
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<Self::Tap, String>;
     fn now(&self) -> Instant;
 }
 
@@ -67,6 +81,13 @@ pub const USER_RETRY: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Schlüssel für Fehler beim Ausgabegerät.
 const OUTPUT_ERROR_KEY: &str = "\u{0}output";
+
+/// Welche Ausgabegeräte gerade da sind (einmal pro Durchgang gelesen).
+struct Outputs {
+    /// Die Systemausgabe
+    default: String,
+    available: HashSet<String>,
+}
 
 /// Ein fehlgeschlagener Versuch. Danach wird erst nach einer Pause erneut versucht
 /// (2 s, 4 s, 8 s … höchstens 30 s), damit ein Fehler den Mac nicht belastet.
@@ -99,6 +120,8 @@ pub struct Mixer<B: Backend> {
     errors: HashMap<String, String>,
     /// Neu gebaute Umleitungen im aktuellen Durchgang.
     new_taps: usize,
+    /// Ausgabegeräte, die beim letzten Durchgang da waren.
+    connected: HashSet<String>,
 }
 
 impl<B: Backend> Mixer<B> {
@@ -117,6 +140,7 @@ impl<B: Backend> Mixer<B> {
             failures: HashMap::new(),
             errors: HashMap::new(),
             new_taps: 0,
+            connected: HashSet::new(),
         };
         m.refresh();
         m
@@ -144,7 +168,8 @@ impl<B: Backend> Mixer<B> {
         self.icons.retain(|k, _| live.contains(k));
         self.seen_playing.retain(|k| live.contains(k));
 
-        let uid = self.backend.default_output_uid();
+        let outs = self.outputs();
+        self.connected = outs.available.clone();
         self.new_taps = 0;
         for g in self.groups.clone() {
             if g.running_output {
@@ -163,15 +188,29 @@ impl<B: Backend> Mixer<B> {
                 let icon = if is_system { self.backend.system_icon() } else { self.backend.app_icon(g.main_pid) };
                 self.icons.insert(g.key.clone(), icon.unwrap_or_default());
             }
-            self.reconcile(&g, &uid, false);
+            self.reconcile(&g, &outs, false);
+        }
+    }
+
+    fn outputs(&mut self) -> Outputs {
+        Outputs { default: self.backend.default_output_uid(), available: self.backend.output_uids().into_iter().collect() }
+    }
+
+    /// Wohin der Ton der App gehen soll: auf ihr eigenes Gerät, wenn es da ist, sonst
+    /// auf die Systemausgabe.
+    fn target<'a>(&'a self, key: &str, outs: &'a Outputs) -> &'a str {
+        match self.store.output(key) {
+            Some(o) if outs.available.contains(&o.uid) => &o.uid,
+            _ => &outs.default,
         }
     }
 
     /// Sorgt dafür, dass genau dann eine passende Umleitung existiert, wenn nötig.
-    fn reconcile(&mut self, g: &AppGroup, uid: &str, by_user: bool) {
+    fn reconcile(&mut self, g: &AppGroup, outs: &Outputs, by_user: bool) {
         let setting = self.store.get(&g.key);
-        // Nichts zu tun: App auf 100 % oder (noch) ohne Ton-Prozess.
-        if setting.is_neutral() || g.objects.is_empty() {
+        let uid = self.target(&g.key, outs).to_string();
+        // Nichts zu tun: App auf 100 % und auf der Systemausgabe, oder (noch) ohne Ton-Prozess.
+        if (setting.is_neutral() && uid == outs.default) || g.objects.is_empty() {
             self.taps.remove(&g.key);
             self.failures.remove(&g.key);
             self.errors.remove(&g.key);
@@ -196,7 +235,7 @@ impl<B: Backend> Mixer<B> {
             return; // im nächsten Durchgang
         }
         self.new_taps += 1;
-        match self.backend.create_tap(&g.key, &g.objects, setting.gain()) {
+        match self.backend.create_tap(&g.key, &g.objects, setting.gain(), &uid) {
             Ok(t) => {
                 self.taps.insert(g.key.clone(), t);
                 self.failures.remove(&g.key);
@@ -226,6 +265,11 @@ impl<B: Backend> Mixer<B> {
             })
             .map(|g| {
                 let s = self.store.get(&g.key);
+                let output = self.store.output(&g.key).map(|o| AppOutput {
+                    uid: o.uid.clone(),
+                    name: o.name.clone(),
+                    connected: self.connected.contains(&o.uid),
+                });
                 AppInfo {
                     key: g.key.clone(),
                     name: self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key)),
@@ -233,6 +277,7 @@ impl<B: Backend> Mixer<B> {
                     volume: s.volume,
                     muted: s.muted,
                     playing: g.running_output,
+                    output,
                 }
             })
             .collect();
@@ -292,11 +337,23 @@ impl<B: Backend> Mixer<B> {
         self.apply(key, s);
     }
 
+    /// Eigenes Ausgabegerät der App wählen (`None`: zurück auf die Systemausgabe).
+    pub fn set_output(&mut self, key: &str, output: Option<Output>) {
+        self.store.set_output(key, output);
+        self.reconcile_now(key);
+    }
+
     fn apply(&mut self, key: &str, s: Setting) {
         self.store.set(key, s);
-        let uid = self.backend.default_output_uid();
+        self.reconcile_now(key);
+    }
+
+    /// Nach einer Änderung durch den Nutzer: diese App sofort anpassen.
+    fn reconcile_now(&mut self, key: &str) {
+        let outs = self.outputs();
+        self.connected = outs.available.clone();
         if let Some(g) = self.groups.iter().find(|g| g.key == key).cloned() {
-            self.reconcile(&g, &uid, true);
+            self.reconcile(&g, &outs, true);
         }
     }
 
@@ -403,6 +460,54 @@ mod tests {
         m.set_muted("com.hnc.Discord", false);
         m.set_volume("com.hnc.Discord", 1.0);
         assert_eq!(m.tap_count(), 0);
+        assert_eq!(m.backend().live_taps(), 0);
+    }
+
+    #[test]
+    fn own_output_per_app() {
+        let mut b = FakeBackend::new();
+        b.devices = vec!["Lautsprecher".into(), "Kopfhörer".into()];
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        let mut m = mixer(b);
+        let phones = Output { uid: "Kopfhörer".into(), name: "Meine Kopfhörer".into() };
+
+        // Auf 100 %, aber eigenes Gerät: Umleitung nötig, ohne leiser zu machen.
+        m.set_output("a.app", Some(phones.clone()));
+        assert_eq!(m.tap("a.app").unwrap().output_uid(), "Kopfhörer");
+        assert_eq!(m.tap("a.app").unwrap().gain(), 1.0);
+        assert!(m.busy(), "ein Neustart wäre zu hören");
+        let o = m.apps()[0].output.clone().unwrap();
+        assert_eq!((o.uid.as_str(), o.name.as_str(), o.connected), ("Kopfhörer", "Meine Kopfhörer", true));
+
+        // Abgesteckt: zurück auf die Systemausgabe, bei 100 % ganz ohne Umleitung.
+        m.backend_mut().devices.retain(|d| d != "Kopfhörer");
+        m.refresh();
+        assert!(m.tap("a.app").is_none());
+        assert!(!m.apps()[0].output.as_ref().unwrap().connected);
+        // Leiser: Umleitung auf die Systemausgabe.
+        m.set_volume("a.app", 0.5);
+        assert_eq!(m.tap("a.app").unwrap().output_uid(), "Lautsprecher");
+        // Wieder angesteckt: Die Umleitung wechselt aufs eigene Gerät.
+        m.backend_mut().devices.push("Kopfhörer".into());
+        m.refresh();
+        assert_eq!(m.tap("a.app").unwrap().output_uid(), "Kopfhörer");
+        assert!((m.tap("a.app").unwrap().gain() - 0.25).abs() < 1e-6);
+
+        // Ist der Kopfhörer selbst die Systemausgabe, braucht 100 % keine Umleitung.
+        m.set_volume("a.app", 1.0);
+        assert!(m.tap("a.app").is_some());
+        m.backend_mut().output_uid = "Kopfhörer".into();
+        m.refresh();
+        assert!(m.tap("a.app").is_none());
+        m.backend_mut().output_uid = "Lautsprecher".into();
+        m.refresh();
+        assert_eq!(m.tap("a.app").unwrap().output_uid(), "Kopfhörer");
+
+        // Zurück auf die Systemausgabe.
+        m.set_output("a.app", None);
+        assert!(m.tap("a.app").is_none());
+        assert!(m.apps()[0].output.is_none());
         assert_eq!(m.backend().live_taps(), 0);
     }
 

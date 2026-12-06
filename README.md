@@ -12,8 +12,8 @@ style of macOS Tahoe:
   (for example speakers, headphones or a display)
 - **System:** system sounds, alerts, Finder, Activity Monitor and other macOS
   services in one entry
-- **Apps:** every open app with its own slider and mute button, even before it
-  plays any sound. Apps that are playing sound are listed first when you open VolMix.
+- **Apps:** every open app with its own slider, mute button and, if you like, its
+  own output device, even before it plays any sound. Apps that are playing sound are listed first when you open VolMix.
   The small arrow at the bottom of the Sound bubble shows and hides the list.
 
 Settings are saved per app and applied automatically as soon as the app plays sound,
@@ -46,6 +46,25 @@ You can hide apps you don't want to control:
 
 A hidden app keeps its volume and its mute setting. VolMix remembers your choice,
 also after a restart. "System" can be hidden as well.
+
+## Choosing an output per app
+
+New in version 0.7.0. Each app can play on its own device, for example music on
+external speakers and everything else on the Mac.
+
+- Click the small device symbol between the eye and the percentage in the app's
+  bubble. A list opens with **Systemausgabe** (system output, the default) and every
+  connected output device. Click a device to send the app's sound there.
+- The symbol turns the slider color while the app has its own device. A red dot means
+  the device is not connected right now; until it is back, the app plays on the system
+  output and switches back on its own.
+- Choosing a device also works for "System". AirPlay devices (HomePod, Apple TV) are
+  not offered, because macOS does not allow them reliably for this.
+- Bluetooth devices such as AirPods add a noticeable delay, so sound may lag a little
+  behind video. If that matters, choose the device for the whole Mac in the Sound
+  bubble instead.
+- An app on its own device always runs through VolMix, also at 100 %. When VolMix
+  quits, every app plays on the system output again.
 
 ## Changing the look
 
@@ -88,14 +107,15 @@ updates with a valid signature. You can change this in the **⋯** settings unde
 
 ## How it works (short version)
 
-If an app is at 100 % and not muted, VolMix doesn't touch it at all. As soon as you
-turn an app down or mute it, VolMix routes the sound of exactly this app through
-itself, lowers the volume and plays it on your current output device. When you set
-it back to 100 %, the routing is removed again.
+If an app is at 100 %, not muted and on the system output, VolMix doesn't touch it at
+all. As soon as you turn an app down, mute it or give it its own device, VolMix routes
+the sound of exactly this app through itself, lowers the volume if needed and plays it
+on the right device. When you set it back, the routing is removed again.
 
 Saved volumes are kept in `~/Library/Application Support/VolMix/volumes.json`. Next to
-it are hidden apps in `hidden.json`, the look in `view.json` (from 0.6.0), the update
-settings in `update.json` (from 0.6.0) and other settings in `settings.json`. Starting
+it are hidden apps in `hidden.json`, the output device per app in `outputs.json` (from 0.7.0),
+the look in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
+and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).
 
 ## Installing

@@ -1,11 +1,7 @@
 ## What's new
 
-- **Collapse:** a small arrow at the bottom of the Sound bubble ("Ton") shows and hides the app list. At first only "Ton" is visible, like the volume control of macOS. VolMix remembers how you left it.
-- **Settings next to the bubbles:** **⋯** now opens the settings as their own bubble to the left of "Ton", so you see every change right away.
-- **More compact:** under **Darstellung** (appearance) you set the size of the bubbles (70 to 120 %) and the spacing between them and to the menu bar. The window always stays on the screen; if it doesn't fit, the list scrolls.
-- **Your own color:** under **Darstellung** → **Farbe wählen…** (choose color) pick a color for the sliders in the color wheel and keep it with **OK**. **Standard** (default) brings back the lavender.
-- **Bubbles on or off:** the **Bubbles** switch under **Darstellung** hides the glass background behind the volume bubbles, so only sliders, icons and text are left.
-- **Automatic updates:** VolMix looks for new versions on its own. Under **⋯** → **Aktualisierung** (updates) you choose whether updates come on their own, whether they are installed right away or VolMix asks first, and whether you also want test versions. Every update is signed.
+- **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **Systemausgabe** (system output) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
+- Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble ("Ton") instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
 
 The app's interface is in German. Labels are given in **bold** with their English meaning.
 

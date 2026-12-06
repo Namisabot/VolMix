@@ -137,6 +137,15 @@ pub fn device_uid(dev: AudioObjectID) -> Result<String, CaError> {
     get_string(dev, kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal)
 }
 
+/// Das Gerät mit dieser UID (z. B. ein eigenes Ausgabegerät einer App).
+pub fn device_by_uid(uid: &str) -> Result<AudioObjectID, CaError> {
+    let ids: Vec<AudioObjectID> =
+        get_vec(kAudioObjectSystemObject as AudioObjectID, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal)?;
+    ids.into_iter()
+        .find(|&id| device_uid(id).is_ok_and(|u| u == uid))
+        .ok_or(CaError { what: "Ausgabegerät nicht gefunden", status: kAudioHardwareBadDeviceError as OSStatus })
+}
+
 // Die Auswertung in volmix-core setzt dieses Speicher-Layout voraus.
 const _: () = {
     use objc2_core_audio_types::{AudioBuffer, AudioBufferList};

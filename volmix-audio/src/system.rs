@@ -27,6 +27,8 @@ const _: () = {
 #[derive(Debug, Clone, Serialize)]
 pub struct OutputDevice {
     pub id: u32,
+    /// Bleibt gleich, auch wenn das Gerät ab- und wieder angesteckt wird.
+    pub uid: String,
     pub name: String,
     /// "builtin", "bluetooth", "usb", "hdmi", "airplay" oder "other"
     pub kind: &'static str,
@@ -51,12 +53,14 @@ pub fn output_devices() -> Vec<OutputDevice> {
     .unwrap_or_default();
 
     ids.into_iter()
-        .filter(|&id| {
-            let hidden = ca::get::<u32>(id, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal).unwrap_or(0) != 0;
-            device::is_listed(ca::channel_count(id, OUT), hidden, &ca::device_uid(id).unwrap_or_default())
+        .map(|id| (id, ca::device_uid(id).unwrap_or_default()))
+        .filter(|(id, uid)| {
+            let hidden = ca::get::<u32>(*id, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal).unwrap_or(0) != 0;
+            device::is_listed(ca::channel_count(*id, OUT), hidden, uid)
         })
-        .map(|id| OutputDevice {
+        .map(|(id, uid)| OutputDevice {
             id,
+            uid,
             name: ca::get_string(id, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal)
                 .unwrap_or_else(|_| format!("Gerät {id}")),
             kind: device::kind(ca::get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal).unwrap_or(0)),

@@ -6,7 +6,7 @@ use volmix_core::grouping::{AppMeta, ProcEnv, ProcInfo};
 use volmix_core::mixer::{Backend, TapHandle};
 
 use crate::tap::AppTap;
-use crate::{ca, icon, procs};
+use crate::{ca, icon, procs, system};
 
 pub struct CaBackend;
 
@@ -35,6 +35,10 @@ impl Backend for CaBackend {
         ca::default_output_device().and_then(ca::device_uid).unwrap_or_default()
     }
 
+    fn output_uids(&mut self) -> Vec<String> {
+        system::output_devices().into_iter().map(|d| d.uid).collect()
+    }
+
     fn app_name(&mut self, pid: i32) -> Option<String> {
         icon::name_for_pid(pid)
     }
@@ -47,8 +51,8 @@ impl Backend for CaBackend {
         icon::system_icon_data_url()
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32) -> Result<AppTap, String> {
-        AppTap::new(key, objects, gain).map_err(|e| e.to_string())
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str) -> Result<AppTap, String> {
+        AppTap::new(key, objects, gain, output_uid).map_err(|e| e.to_string())
     }
 
     fn now(&self) -> Instant {

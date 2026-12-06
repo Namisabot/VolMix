@@ -185,8 +185,9 @@ input[type="range"]:disabled { opacity: 0.4; }
 
 /* App-Bubbles */
 .app-list { display: flex; flex-direction: column; gap: var(--gap); }
-.app { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px 12px; }
-.app-icon { width: 34px; height: 34px; flex: none; border-radius: 8px; }
+/* Oben ausgerichtet, damit das Symbol stehen bleibt, wenn die Geräteliste aufgeht */
+.app { display: flex; align-items: flex-start; gap: 12px; padding: 10px 14px 8px 12px; }
+.app-icon { width: 34px; height: 34px; flex: none; border-radius: 8px; margin-top: 5px; }
 .app-icon.placeholder { background: var(--round); }
 .app-main { flex: 1; min-width: 0; }
 .app-head { display: flex; align-items: baseline; gap: 8px; }
@@ -198,10 +199,22 @@ input[type="range"]:disabled { opacity: 0.4; }
   width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 5px;
   color: var(--text-2); opacity: 0.45; align-self: center;
 }
-.hide-btn svg { width: 14px; height: 14px; }
-.app:hover .hide-btn { opacity: 0.85; }
-.hide-btn:hover { opacity: 1; background: var(--hover); color: var(--text); }
-.hide-btn:focus-visible { opacity: 1; outline: 1.5px solid var(--lav); }
+.hide-btn svg, .out-btn svg { width: 14px; height: 14px; }
+.app:hover .hide-btn, .app:hover .out-btn { opacity: 0.85; }
+.hide-btn:hover, .out-btn:hover, .out-btn.active { opacity: 1; background: var(--hover); color: var(--text); }
+.hide-btn:focus-visible, .out-btn:focus-visible { opacity: 1; outline: 1.5px solid var(--lav); }
+/* Ausgabe-Knopf zwischen Auge und Prozentzahl: wie das Auge, mit eigenem Gerät farbig */
+.out-btn {
+  width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 5px;
+  color: var(--text-2); opacity: 0.45; align-self: center;
+}
+.out-btn.custom { opacity: 1; color: var(--lav); }
+.out-btn.missing { opacity: 1; color: var(--text-2); position: relative; }
+.out-btn.missing::after {
+  content: ""; position: absolute; right: -1px; top: -1px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--danger);
+}
+.app .app-out { margin-top: 8px; }
 .app.muted .app-icon { opacity: 0.45; filter: grayscale(0.6); }
 .app.muted input[type="range"] { opacity: 0.45; }
 

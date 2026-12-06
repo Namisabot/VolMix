@@ -2,7 +2,7 @@
 //! (Ausgabegerät, Gesamtlautstärke).
 
 use volmix_core::mixer::{AppInfo, HiddenApp};
-use volmix_core::setting::Store;
+use volmix_core::setting::{Output, Store};
 
 use crate::backend::CaBackend;
 use crate::system::{self, OutputState};
@@ -64,6 +64,15 @@ impl Mixer {
 
     pub fn set_muted(&mut self, key: &str, muted: bool) {
         objc2::rc::autoreleasepool(|_| self.inner.set_muted(key, muted));
+    }
+
+    /// Eigenes Ausgabegerät einer App wählen (`None`: Systemausgabe).
+    pub fn set_app_output(&mut self, key: &str, uid: Option<&str>) {
+        let output = uid.map(|uid| {
+            let name = system::output_devices().into_iter().find(|d| d.uid == uid).map_or_else(|| uid.to_string(), |d| d.name);
+            Output { uid: uid.to_string(), name }
+        });
+        objc2::rc::autoreleasepool(|_| self.inner.set_output(key, output));
     }
 
     /// Zustand des Systembereichs (Ausgabegerät, Gesamtlautstärke).

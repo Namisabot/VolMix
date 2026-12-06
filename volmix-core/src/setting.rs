@@ -1,4 +1,5 @@
-//! Gespeicherte Lautstärken pro App (JSON-Datei).
+//! Gespeicherte Einstellungen pro App (JSON-Dateien): Lautstärke, ausgeblendet und
+//! eigenes Ausgabegerät.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -65,9 +66,33 @@ pub fn parse_hidden(bytes: &[u8]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Eigenes Ausgabegerät einer App. Der Name steht dabei, damit die Oberfläche ihn auch
+/// zeigen kann, wenn das Gerät gerade nicht verbunden ist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output {
+    pub uid: String,
+    pub name: String,
+}
+
+/// Liest die eigenen Ausgabegeräte (Schlüssel -> Gerät). Kaputte Einträge werden
+/// übersprungen, eine kaputte Datei ergibt eine leere Liste.
+pub fn parse_outputs(bytes: &[u8]) -> BTreeMap<String, Output> {
+    let Ok(map) = serde_json::from_slice::<BTreeMap<String, serde_json::Value>>(bytes) else {
+        return BTreeMap::new();
+    };
+    map.into_iter()
+        .filter_map(|(key, value)| {
+            let uid = value.get("uid")?.as_str().filter(|u| !u.is_empty())?.to_string();
+            let name = value.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()).unwrap_or(&uid).to_string();
+            (!key.is_empty()).then_some((key, Output { uid, name }))
+        })
+        .collect()
+}
+
 /// Dateinamen im VolMix-Ordner.
 pub const VOLUMES_FILE: &str = "volumes.json";
 pub const HIDDEN_FILE: &str = "hidden.json";
+pub const OUTPUTS_FILE: &str = "outputs.json";
 
 #[derive(Debug, Default)]
 pub struct Store {
@@ -75,6 +100,8 @@ pub struct Store {
     /// Ausgeblendete Apps (Schlüssel -> Name, damit sie im Menü stehen, auch wenn sie
     /// gerade nicht laufen).
     hidden: BTreeMap<String, String>,
+    /// Apps mit eigenem Ausgabegerät (ohne Eintrag: Systemausgabe).
+    outputs: BTreeMap<String, Output>,
     dir: Option<PathBuf>,
     /// Ungespeicherte Änderungen (gespeichert wird gebündelt, nicht bei jeder Reglerbewegung).
     dirty: bool,
@@ -87,7 +114,8 @@ impl Store {
         let read = |name: &str| dir.as_ref().and_then(|d| std::fs::read(d.join(name)).ok());
         let settings = read(VOLUMES_FILE).map(|b| parse(&b)).unwrap_or_default();
         let hidden = read(HIDDEN_FILE).map(|b| parse_hidden(&b)).unwrap_or_default();
-        Self { settings, hidden, dir, dirty: false }
+        let outputs = read(OUTPUTS_FILE).map(|b| parse_outputs(&b)).unwrap_or_default();
+        Self { settings, hidden, outputs, dir, dirty: false }
     }
 
     pub fn is_hidden(&self, key: &str) -> bool {
@@ -110,6 +138,30 @@ impl Store {
             self.hidden.insert(key.to_string(), name.to_string());
         } else {
             self.hidden.remove(key);
+        }
+        self.dirty = true;
+    }
+
+    /// Eigenes Ausgabegerät der App (`None`: Systemausgabe).
+    pub fn output(&self, key: &str) -> Option<&Output> {
+        self.outputs.get(key)
+    }
+
+    /// Eigenes Ausgabegerät setzen oder mit `None` zurück auf die Systemausgabe.
+    pub fn set_output(&mut self, key: &str, output: Option<Output>) {
+        if key.is_empty() {
+            return;
+        }
+        match output.filter(|o| !o.uid.is_empty()) {
+            Some(mut o) => {
+                if o.name.is_empty() {
+                    o.name = o.uid.clone();
+                }
+                self.outputs.insert(key.to_string(), o);
+            }
+            None => {
+                self.outputs.remove(key);
+            }
         }
         self.dirty = true;
     }
@@ -152,6 +204,11 @@ impl Store {
         serde_json::to_vec_pretty(&self.hidden).unwrap_or_default()
     }
 
+    /// Inhalt der Datei mit den eigenen Ausgabegeräten.
+    pub fn outputs_json(&self) -> Vec<u8> {
+        serde_json::to_vec_pretty(&self.outputs).unwrap_or_default()
+    }
+
     /// Speichert, falls sich etwas geändert hat. Gibt `false` zurück, wenn das
     /// Speichern nicht geklappt hat.
     pub fn flush(&mut self) -> bool {
@@ -164,7 +221,8 @@ impl Store {
         let _ = std::fs::create_dir_all(&dir);
         let a = write_atomic(&dir.join(VOLUMES_FILE), &self.to_json());
         let b = write_atomic(&dir.join(HIDDEN_FILE), &self.hidden_json());
-        a && b
+        let c = write_atomic(&dir.join(OUTPUTS_FILE), &self.outputs_json());
+        a && b && c
     }
 }
 
@@ -258,19 +316,23 @@ mod tests {
         assert!(st.is_empty());
         st.set("com.example.app", s(0.25, false));
         st.set_hidden("com.apple.Terminal", "Terminal", true);
+        let phones = Output { uid: "bt-1".into(), name: "Kopfhörer".into() };
+        st.set_output("com.example.app", Some(phones.clone()));
         assert!(st.flush());
-        assert!(sub.join(VOLUMES_FILE).exists() && sub.join(HIDDEN_FILE).exists());
+        assert!(sub.join(VOLUMES_FILE).exists() && sub.join(HIDDEN_FILE).exists() && sub.join(OUTPUTS_FILE).exists());
         assert!(!sub.join("volumes.json.tmp").exists());
 
         let st2 = Store::open(Some(sub.clone()));
         assert_eq!(st2.get("com.example.app"), s(0.25, false));
         assert!(st2.is_hidden("com.apple.Terminal"));
         assert_eq!(st2.hidden(), vec![("com.apple.Terminal".to_string(), "Terminal".to_string())]);
+        assert_eq!(st2.output("com.example.app"), Some(&phones));
 
         std::fs::write(sub.join(VOLUMES_FILE), b"{ kaputt").unwrap();
         std::fs::write(sub.join(HIDDEN_FILE), b"[]").unwrap();
+        std::fs::write(sub.join(OUTPUTS_FILE), b"null").unwrap();
         let st3 = Store::open(Some(sub.clone()));
-        assert!(st3.is_empty() && st3.hidden().is_empty());
+        assert!(st3.is_empty() && st3.hidden().is_empty() && st3.output("com.example.app").is_none());
 
         // Speichern in einen "Ordner", der eine Datei ist, schlägt fehl, ohne Absturz.
         let blocked = dir.join("datei");
@@ -304,5 +366,31 @@ mod tests {
         assert_eq!(parsed["y.app"], "y.app");
         assert_eq!(parsed["z.app"], "z.app");
         assert!(parse_hidden(b"kaputt").is_empty());
+    }
+
+    #[test]
+    fn own_outputs() {
+        let mut st = Store::open(None);
+        let o = |uid: &str, name: &str| Output { uid: uid.into(), name: name.into() };
+        st.set_output("a.app", Some(o("usb-1", "USB-Box")));
+        st.set_output("b.app", Some(o("bt-1", ""))); // ohne Namen: UID als Name
+        st.set_output("c.app", Some(o("", "Leer"))); // ohne UID: Systemausgabe
+        st.set_output("", Some(o("x", "X"))); // ohne Schlüssel: ignoriert
+        assert_eq!(st.output("a.app"), Some(&o("usb-1", "USB-Box")));
+        assert_eq!(st.output("b.app"), Some(&o("bt-1", "bt-1")));
+        assert_eq!(st.output("c.app"), None);
+        assert!(st.is_dirty());
+        assert_eq!(parse_outputs(&st.outputs_json()).len(), 2);
+        st.set_output("a.app", None);
+        assert_eq!(st.output("a.app"), None);
+
+        let parsed = parse_outputs(
+            br#"{"x.app": {"uid": "u1", "name": "Box"}, "y.app": {"uid": "u2"}, "z.app": {"uid": ""},
+                "w.app": "u3", "": {"uid": "u4"}, "v.app": {"uid": 7}}"#,
+        );
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed["x.app"], o("u1", "Box"));
+        assert_eq!(parsed["y.app"], o("u2", "u2"));
+        assert!(parse_outputs(b"kaputt").is_empty());
     }
 }

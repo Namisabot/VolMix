@@ -129,6 +129,14 @@ async fn set_hidden(state: State<'_, AppState>, key: String, hidden: bool) -> Re
     Ok(())
 }
 
+/// Eigenes Ausgabegerät einer App (`uid` leer oder fehlt: Systemausgabe).
+#[tauri::command]
+async fn set_app_output(state: State<'_, AppState>, key: String, uid: Option<String>) -> Result<(), String> {
+    let uid = uid.filter(|u| !u.is_empty());
+    lock(&state.mixer).set_app_output(&key, uid.as_deref());
+    Ok(())
+}
+
 #[tauri::command]
 async fn set_volume(state: State<'_, AppState>, key: String, volume: f32) -> Result<(), String> {
     lock(&state.mixer).set_volume(&key, volume);
@@ -348,6 +356,7 @@ fn main() {
             set_volume,
             set_muted,
             set_hidden,
+            set_app_output,
             set_output_volume,
             set_output_muted,
             set_output_device,
