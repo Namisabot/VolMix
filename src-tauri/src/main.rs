@@ -36,6 +36,8 @@ struct Snapshot {
     error: Option<String>,
     /// Stand der automatischen Updates
     update: update::UpdateStatus,
+    /// Eigene Ausgabegeräte merken (sonst nur, solange die App läuft)
+    remember_outputs: bool,
 }
 
 /// Mixer sperren. Ist zuvor etwas schiefgegangen (Panik), wird trotzdem weitergearbeitet.
@@ -95,7 +97,14 @@ fn quit_app(app: &AppHandle) {
 async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Updates>) -> Result<Snapshot, String> {
     let update = updates.status();
     let m = lock(&state.mixer);
-    Ok(Snapshot { output: m.output(), apps: m.apps(), hidden: m.hidden_apps(), error: m.error(), update })
+    Ok(Snapshot {
+        output: m.output(),
+        apps: m.apps(),
+        hidden: m.hidden_apps(),
+        error: m.error(),
+        update,
+        remember_outputs: m.remember_outputs(),
+    })
 }
 
 /// Update-Einstellungen ändern (⋯-Menü > Aktualisierung).
@@ -134,6 +143,13 @@ async fn set_hidden(state: State<'_, AppState>, key: String, hidden: bool) -> Re
 async fn set_app_output(state: State<'_, AppState>, key: String, uid: Option<String>) -> Result<(), String> {
     let uid = uid.filter(|u| !u.is_empty());
     lock(&state.mixer).set_app_output(&key, uid.as_deref());
+    Ok(())
+}
+
+/// Eigene Ausgabegeräte merken oder nur gelten lassen, solange die App läuft.
+#[tauri::command]
+async fn set_remember_outputs(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    lock(&state.mixer).set_remember_outputs(on);
     Ok(())
 }
 
@@ -357,6 +373,7 @@ fn main() {
             set_muted,
             set_hidden,
             set_app_output,
+            set_remember_outputs,
             set_output_volume,
             set_output_muted,
             set_output_device,

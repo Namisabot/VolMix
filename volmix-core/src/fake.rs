@@ -257,6 +257,8 @@ pub enum Op {
     AppOutput(u8, u8),
     /// Gerät an- oder abstecken
     Plug(u8, bool),
+    /// Eigene Ausgabegeräte merken oder nur, solange die App läuft
+    Remember(bool),
     /// Umleitungen dieser App schlagen fehl bzw. klappen wieder
     Break(u8, bool),
     BreakAll(bool),
@@ -268,7 +270,7 @@ impl Op {
     /// Aus drei beliebigen Bytes (für Zufallstests).
     pub fn decode(tag: u8, a: u8, b: u8) -> Op {
         let on = b & 1 == 1;
-        match tag % 14 {
+        match tag % 15 {
             0 => Op::Launch(a),
             1 => Op::Quit(a),
             2 => Op::StartAudio(a),
@@ -282,6 +284,7 @@ impl Op {
             10 => Op::BreakAll(on),
             11 => Op::AppOutput(a, b),
             12 => Op::Plug(a, on),
+            13 => Op::Remember(on),
             _ => Op::Tick(b),
         }
     }
@@ -460,6 +463,7 @@ impl World {
                 };
                 self.mixer.set_output(&key, output);
             }
+            Op::Remember(on) => self.mixer.set_remember_outputs(on),
             Op::Plug(d, on) => {
                 let uid = DEVICES[d as usize % DEVICES.len()].to_string();
                 let devices = &mut self.mixer.backend_mut().devices;
@@ -550,6 +554,12 @@ impl World {
             if m.tap(&g.key).is_some() && !self.needs_tap(g) {
                 return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
             }
+        }
+        // Ohne „merken“ hat nur eine laufende App ein eigenes Gerät.
+        if !m.store().remember_outputs()
+            && let Some((k, _)) = m.store().outputs().find(|(k, _)| !m.groups().iter().any(|g| &g.key == *k))
+        {
+            return Err(format!("{k}: eigenes Gerät nach dem Beenden noch gemerkt"));
         }
         // Ein eigenes Gerät gilt als verbunden, genau wenn es angeschlossen ist.
         for a in m.apps() {
@@ -724,14 +734,18 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         return Err("ausgeblendete Apps nach Speichern verändert".into());
     }
     // Eigene Ausgabegeräte (outputs.json): dieselbe Prüfung.
-    let outputs = setting::parse_outputs(data);
+    let file = setting::parse_output_file(data);
+    if !file.remember && !file.apps.is_empty() {
+        return Err("Geräte geladen, obwohl „nicht merken“".into());
+    }
+    let outputs = serde_json::from_slice::<serde_json::Value>(data).map(|v| setting::parse_outputs(&v)).unwrap_or_default();
     for (key, o) in &outputs {
         if key.is_empty() || o.uid.is_empty() || o.name.is_empty() {
             return Err(format!("unvollständiges Ausgabegerät {key:?}: {o:?}"));
         }
         store.set_output(key, Some(o.clone()));
     }
-    let saved = setting::parse_outputs(&store.outputs_json());
+    let saved = setting::parse_output_file(&store.outputs_json()).apps;
     if outputs.iter().any(|(k, o)| saved.get(k) != Some(o)) {
         return Err("Ausgabegeräte nach Speichern verändert".into());
     }
@@ -959,13 +973,14 @@ mod tests {
 
     #[test]
     fn decode_covers_all_ops() {
-        let ops: Vec<Op> = (0..14u8).map(|t| Op::decode(t, 3, 1)).collect();
+        let ops: Vec<Op> = (0..15u8).map(|t| Op::decode(t, 3, 1)).collect();
         assert_eq!(ops[0], Op::Launch(3));
         assert_eq!(ops[4], Op::Playing(3, true));
         assert_eq!(ops[5], Op::Volume(3, 1));
         assert_eq!(ops[11], Op::AppOutput(3, 1));
         assert_eq!(ops[12], Op::Plug(3, true));
-        assert_eq!(ops[13], Op::Tick(1));
+        assert_eq!(ops[13], Op::Remember(true));
+        assert_eq!(ops[14], Op::Tick(1));
         assert_eq!(ops_from_bytes(&[1, 2, 3, 4, 5, 6, 7]).count(), 2);
     }
 

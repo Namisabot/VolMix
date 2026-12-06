@@ -63,6 +63,9 @@ external speakers and everything else on the Mac.
 - Bluetooth devices such as AirPods add a noticeable delay, so sound may lag a little
   behind video. If that matters, choose the device for the whole Mac in the Sound
   bubble instead.
+- **Ausgabe pro App merken** (remember output per app) in the **⋯** settings, default
+  on: VolMix keeps each app's device, also after the app or VolMix restarts. When it is
+  off, a choice only lasts while the app is running.
 - An app on its own device always runs through VolMix, also at 100 %. When VolMix
   quits, every app plays on the system output again.
 

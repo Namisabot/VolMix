@@ -74,17 +74,40 @@ pub struct Output {
     pub name: String,
 }
 
-/// Liest die eigenen Ausgabegeräte (Schlüssel -> Gerät). Kaputte Einträge werden
-/// übersprungen, eine kaputte Datei ergibt eine leere Liste.
-pub fn parse_outputs(bytes: &[u8]) -> BTreeMap<String, Output> {
-    let Ok(map) = serde_json::from_slice::<BTreeMap<String, serde_json::Value>>(bytes) else {
-        return BTreeMap::new();
+/// Inhalt von `outputs.json`: ob VolMix sich die Geräte merkt, und welche.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutputFile {
+    /// Aus: Die Wahl gilt nur, bis die App (oder VolMix) beendet wird.
+    pub remember: bool,
+    pub apps: BTreeMap<String, Output>,
+}
+
+impl Default for OutputFile {
+    fn default() -> Self {
+        Self { remember: true, apps: BTreeMap::new() }
+    }
+}
+
+/// Liest `outputs.json`. Kaputte Einträge werden übersprungen, eine kaputte Datei ergibt
+/// den Standard (merken, keine Geräte).
+pub fn parse_output_file(bytes: &[u8]) -> OutputFile {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return OutputFile::default();
     };
-    map.into_iter()
+    let remember = map.get("remember").and_then(|v| v.as_bool()).unwrap_or(true);
+    let apps = map.get("apps").map_or_else(BTreeMap::new, parse_outputs);
+    OutputFile { remember, apps: if remember { apps } else { BTreeMap::new() } }
+}
+
+/// Liest die eigenen Ausgabegeräte (Schlüssel -> Gerät). Kaputte Einträge werden
+/// übersprungen, eine kaputte Liste ergibt eine leere.
+pub fn parse_outputs(value: &serde_json::Value) -> BTreeMap<String, Output> {
+    let Some(map) = value.as_object() else { return BTreeMap::new() };
+    map.iter()
         .filter_map(|(key, value)| {
             let uid = value.get("uid")?.as_str().filter(|u| !u.is_empty())?.to_string();
             let name = value.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()).unwrap_or(&uid).to_string();
-            (!key.is_empty()).then_some((key, Output { uid, name }))
+            (!key.is_empty()).then(|| (key.clone(), Output { uid, name }))
         })
         .collect()
 }
@@ -102,6 +125,8 @@ pub struct Store {
     hidden: BTreeMap<String, String>,
     /// Apps mit eigenem Ausgabegerät (ohne Eintrag: Systemausgabe).
     outputs: BTreeMap<String, Output>,
+    /// Eigene Ausgabegeräte über das Beenden hinaus merken?
+    remember_outputs: bool,
     dir: Option<PathBuf>,
     /// Ungespeicherte Änderungen (gespeichert wird gebündelt, nicht bei jeder Reglerbewegung).
     dirty: bool,
@@ -114,8 +139,8 @@ impl Store {
         let read = |name: &str| dir.as_ref().and_then(|d| std::fs::read(d.join(name)).ok());
         let settings = read(VOLUMES_FILE).map(|b| parse(&b)).unwrap_or_default();
         let hidden = read(HIDDEN_FILE).map(|b| parse_hidden(&b)).unwrap_or_default();
-        let outputs = read(OUTPUTS_FILE).map(|b| parse_outputs(&b)).unwrap_or_default();
-        Self { settings, hidden, outputs, dir, dirty: false }
+        let file = read(OUTPUTS_FILE).map(|b| parse_output_file(&b)).unwrap_or_default();
+        Self { settings, hidden, outputs: file.apps, remember_outputs: file.remember, dir, dirty: false }
     }
 
     pub fn is_hidden(&self, key: &str) -> bool {
@@ -145,6 +170,31 @@ impl Store {
     /// Eigenes Ausgabegerät der App (`None`: Systemausgabe).
     pub fn output(&self, key: &str) -> Option<&Output> {
         self.outputs.get(key)
+    }
+
+    /// Alle Apps mit eigenem Ausgabegerät.
+    pub fn outputs(&self) -> impl Iterator<Item = (&String, &Output)> {
+        self.outputs.iter()
+    }
+
+    pub fn remember_outputs(&self) -> bool {
+        self.remember_outputs
+    }
+
+    /// Eigene Ausgabegeräte merken oder nur gelten lassen, bis die App beendet wird.
+    pub fn set_remember_outputs(&mut self, on: bool) {
+        self.remember_outputs = on;
+        self.dirty = true;
+    }
+
+    /// Ohne „merken“: die Wahl für Apps vergessen, die nicht mehr laufen.
+    pub fn forget_outputs_except(&mut self, running: &std::collections::HashSet<String>) {
+        if self.remember_outputs {
+            return;
+        }
+        let before = self.outputs.len();
+        self.outputs.retain(|k, _| running.contains(k));
+        self.dirty |= self.outputs.len() != before;
     }
 
     /// Eigenes Ausgabegerät setzen oder mit `None` zurück auf die Systemausgabe.
@@ -204,9 +254,10 @@ impl Store {
         serde_json::to_vec_pretty(&self.hidden).unwrap_or_default()
     }
 
-    /// Inhalt der Datei mit den eigenen Ausgabegeräten.
+    /// Inhalt der Datei mit den eigenen Ausgabegeräten (ohne „merken“ nur die Einstellung).
     pub fn outputs_json(&self) -> Vec<u8> {
-        serde_json::to_vec_pretty(&self.outputs).unwrap_or_default()
+        let apps = if self.remember_outputs { self.outputs.clone() } else { BTreeMap::new() };
+        serde_json::to_vec_pretty(&OutputFile { remember: self.remember_outputs, apps }).unwrap_or_default()
     }
 
     /// Speichert, falls sich etwas geändert hat. Gibt `false` zurück, wenn das
@@ -380,17 +431,50 @@ mod tests {
         assert_eq!(st.output("b.app"), Some(&o("bt-1", "bt-1")));
         assert_eq!(st.output("c.app"), None);
         assert!(st.is_dirty());
-        assert_eq!(parse_outputs(&st.outputs_json()).len(), 2);
+        assert_eq!(parse_output_file(&st.outputs_json()).apps.len(), 2);
         st.set_output("a.app", None);
         assert_eq!(st.output("a.app"), None);
 
-        let parsed = parse_outputs(
-            br#"{"x.app": {"uid": "u1", "name": "Box"}, "y.app": {"uid": "u2"}, "z.app": {"uid": ""},
-                "w.app": "u3", "": {"uid": "u4"}, "v.app": {"uid": 7}}"#,
+        let parsed = parse_output_file(
+            br#"{"remember": true, "apps": {"x.app": {"uid": "u1", "name": "Box"}, "y.app": {"uid": "u2"},
+                "z.app": {"uid": ""}, "w.app": "u3", "": {"uid": "u4"}, "v.app": {"uid": 7}}}"#,
         );
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed["x.app"], o("u1", "Box"));
-        assert_eq!(parsed["y.app"], o("u2", "u2"));
-        assert!(parse_outputs(b"kaputt").is_empty());
+        assert!(parsed.remember);
+        assert_eq!(parsed.apps.len(), 2);
+        assert_eq!(parsed.apps["x.app"], o("u1", "Box"));
+        assert_eq!(parsed.apps["y.app"], o("u2", "u2"));
+        assert_eq!(parse_output_file(b"kaputt"), OutputFile::default());
+        assert_eq!(parse_output_file(br#"{"remember": "nein", "apps": 3}"#), OutputFile::default());
+    }
+
+    #[test]
+    fn outputs_only_while_running() {
+        let mut st = Store::open(None);
+        assert!(st.remember_outputs());
+        let o = Output { uid: "bt".into(), name: "Box".into() };
+        st.set_output("a.app", Some(o.clone()));
+        st.set_output("b.app", Some(o.clone()));
+        let running: std::collections::HashSet<String> = ["a.app".to_string()].into();
+        // Mit „merken“ bleibt alles.
+        st.forget_outputs_except(&running);
+        assert!(st.output("b.app").is_some());
+        // Ohne: nichts in der Datei, und beendete Apps verlieren ihre Wahl.
+        st.set_remember_outputs(false);
+        let file = parse_output_file(&st.outputs_json());
+        assert!(!file.remember && file.apps.is_empty());
+        st.flush();
+        st.forget_outputs_except(&running);
+        assert!(st.is_dirty());
+        assert_eq!(st.output("a.app"), Some(&o));
+        assert_eq!(st.output("b.app"), None);
+        st.flush();
+        st.forget_outputs_except(&running);
+        assert!(!st.is_dirty(), "nichts mehr zu vergessen: nicht neu speichern");
+        // Wieder an: die laufende App wird gespeichert.
+        st.set_remember_outputs(true);
+        assert_eq!(parse_output_file(&st.outputs_json()).apps.len(), 1);
+        // Eine Datei mit „nicht merken“ bringt keine Geräte mit.
+        let off = parse_output_file(br#"{"remember": false, "apps": {"x.app": {"uid": "u1"}}}"#);
+        assert!(!off.remember && off.apps.is_empty());
     }
 }

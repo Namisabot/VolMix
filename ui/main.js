@@ -656,6 +656,22 @@ function paintAppOutputs(r) {
   r.outList.replaceChildren(...items);
 }
 
+// Schalter „Ausgabe pro App merken“ (Standard: an)
+const rememberBtn = document.getElementById("rememberBtn");
+let remember = true;
+let rememberHeldUntil = 0;
+function paintRemember(on, now) {
+  if (!now && Date.now() < rememberHeldUntil) return; // gerade geklickt: nicht zurückspringen
+  remember = on;
+  rememberBtn.classList.toggle("on", on);
+  rememberBtn.setAttribute("aria-checked", String(on));
+}
+rememberBtn.addEventListener("click", async () => {
+  paintRemember(!remember, true);
+  rememberHeldUntil = Date.now() + 1500;
+  try { await invoke("set_remember_outputs", { on: remember }); } catch (e) { flashError(String(e)); }
+});
+
 // ---------- Ausgeblendete Apps (im ⋯-Menü) ----------
 const hiddenSection = document.getElementById("hiddenSection");
 const hiddenList = document.getElementById("hiddenList");
@@ -743,6 +759,7 @@ async function refreshInner() {
       rows.delete(key);
     }
   }
+  paintRemember(snap.remember_outputs !== false);
   const hidden = snap.hidden || [];
   paintHidden(hidden);
   paintUpdate(snap.update);

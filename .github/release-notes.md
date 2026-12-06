@@ -1,6 +1,7 @@
 ## What's new
 
 - **Output per app:** every app bubble has a small device symbol between the eye and the percentage. Click it to choose where the app plays: **Systemausgabe** (system output) or any connected device, for example music on external speakers and everything else on the Mac. If the device is unplugged, the app plays on the system output and switches back as soon as the device returns.
+- **Remember or not:** the switch **Ausgabe pro App merken** (remember output per app) in the **⋯** settings decides whether VolMix keeps each app's device (default) or only while the app is running.
 - Bluetooth devices add a noticeable delay, so sound may lag a little behind video. If that matters, choose the device for the whole Mac in the Sound bubble ("Ton") instead. AirPlay devices are not offered, because macOS does not allow them reliably for this.
 
 The app's interface is in German. Labels are given in **bold** with their English meaning.

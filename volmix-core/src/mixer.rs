@@ -167,6 +167,8 @@ impl<B: Backend> Mixer<B> {
         self.names.retain(|k, _| live.contains(k));
         self.icons.retain(|k, _| live.contains(k));
         self.seen_playing.retain(|k| live.contains(k));
+        // Ohne „merken“ gilt ein eigenes Gerät nur, solange die App läuft.
+        self.store.forget_outputs_except(&live);
 
         let outs = self.outputs();
         self.connected = outs.available.clone();
@@ -339,8 +341,17 @@ impl<B: Backend> Mixer<B> {
 
     /// Eigenes Ausgabegerät der App wählen (`None`: zurück auf die Systemausgabe).
     pub fn set_output(&mut self, key: &str, output: Option<Output>) {
+        // Ohne „merken“ gilt die Wahl nur für laufende Apps.
+        if output.is_some() && !self.store.remember_outputs() && !self.groups.iter().any(|g| g.key == key) {
+            return;
+        }
         self.store.set_output(key, output);
         self.reconcile_now(key);
+    }
+
+    /// Eigene Ausgabegeräte über das Beenden der App hinaus merken (Standard) oder nicht.
+    pub fn set_remember_outputs(&mut self, on: bool) {
+        self.store.set_remember_outputs(on);
     }
 
     fn apply(&mut self, key: &str, s: Setting) {
@@ -503,6 +514,22 @@ mod tests {
         m.backend_mut().output_uid = "Lautsprecher".into();
         m.refresh();
         assert_eq!(m.tap("a.app").unwrap().output_uid(), "Kopfhörer");
+
+        // Ohne „merken“: Wird die App beendet, ist die Wahl weg.
+        m.set_remember_outputs(false);
+        m.refresh();
+        assert!(m.store().output("a.app").is_some(), "läuft noch");
+        m.backend_mut().remove_app(10);
+        m.refresh();
+        assert!(m.store().output("a.app").is_none());
+        m.set_output("a.app", Some(phones.clone()));
+        assert!(m.store().output("a.app").is_none(), "läuft nicht: nichts zu merken");
+        m.backend_mut().add_app(10, Some("a.app"), true, "A");
+        m.backend_mut().add_proc(10, 10, "a.app", true);
+        m.refresh();
+        assert!(m.tap("a.app").is_none() && m.apps()[0].output.is_none());
+        m.set_remember_outputs(true);
+        m.set_output("a.app", Some(phones.clone()));
 
         // Zurück auf die Systemausgabe.
         m.set_output("a.app", None);

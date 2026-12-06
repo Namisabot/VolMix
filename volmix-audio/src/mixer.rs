@@ -75,6 +75,15 @@ impl Mixer {
         objc2::rc::autoreleasepool(|_| self.inner.set_output(key, output));
     }
 
+    /// Merkt sich VolMix die eigenen Ausgabegeräte über das Beenden der App hinaus?
+    pub fn remember_outputs(&self) -> bool {
+        self.inner.store().remember_outputs()
+    }
+
+    pub fn set_remember_outputs(&mut self, on: bool) {
+        self.inner.set_remember_outputs(on);
+    }
+
     /// Zustand des Systembereichs (Ausgabegerät, Gesamtlautstärke).
     pub fn output(&self) -> OutputState {
         system::state()
