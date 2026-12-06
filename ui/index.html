@@ -27,15 +27,21 @@
       </div>
       <div id="deviceList" class="drawer" hidden></div>
       <div id="moreList" class="drawer" hidden>
+        <button id="loginBtn" class="drawer-item" role="switch" aria-checked="false">
+          <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M13 4.5h4.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.5 8l4 4-4 4M13 12H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="item-name">Beim Anmelden starten<span id="loginHint" class="item-hint" hidden></span></span>
+          <span class="switch" aria-hidden="true"></span>
+        </button>
         <button id="quitBtn" class="drawer-item">
           <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
           <span class="item-name">VolMix beenden</span>
         </button>
+        <div id="version" class="drawer-foot"></div>
       </div>
     </section>
 
     <section id="apps" class="app-list"></section>
-    <div id="empty" class="tile glass empty" hidden>Gerade spielt keine App Ton ab.<br />Starte z.&nbsp;B. Musik oder ein Video.</div>
+    <div id="empty" class="tile glass empty" hidden>Keine geöffneten Apps gefunden.</div>
     <div id="error" class="tile glass error" hidden></div>
   </main>
   <script src="main.js"></script>

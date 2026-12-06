@@ -14,11 +14,13 @@
 
 mod ca;
 mod icon;
+pub mod instance;
 mod mixer;
 mod procs;
 mod store;
 pub mod system;
 mod tap;
+pub mod watch;
 
 pub use mixer::{AppInfo, Mixer};
 pub use system::{OutputDevice, OutputState};

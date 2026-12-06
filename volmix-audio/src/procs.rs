@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_audio::*;
 
 use crate::ca;
@@ -69,6 +70,7 @@ fn is_ignored(bundle_id: &str) -> bool {
 }
 
 pub fn group_by_app(procs: &[AudioProc]) -> Vec<AppGroup> {
+    let own_pid = std::process::id() as i32;
     let mut map: BTreeMap<String, AppGroup> = BTreeMap::new();
     for p in procs {
         if is_ignored(&p.bundle_id) {
@@ -80,6 +82,15 @@ pub fn group_by_app(procs: &[AudioProc]) -> Vec<AppGroup> {
             .as_ref()
             .and_then(|m| m.bundle_id.clone())
             .or_else(|| (!p.bundle_id.is_empty()).then(|| p.bundle_id.clone()));
+
+        // VolMix selbst (auch eine zweite, ältere Instanz und unsere Web-Prozesse)
+        // macht keinen eigenen Ton und gehört nicht in die Liste.
+        if main_pid == own_pid
+            || bundle.as_deref() == Some(crate::instance::BUNDLE_ID)
+            || p.bundle_id == crate::instance::BUNDLE_ID
+        {
+            continue;
+        }
 
         // Zu "System" zählt alles, was keine eigene App ist (z. B. systemsoundserverd),
         // und Apple-Dienste ohne Dock-Symbol (z. B. loginwindow). Menüleisten-Apps
@@ -107,4 +118,23 @@ pub fn group_by_app(procs: &[AudioProc]) -> Vec<AppGroup> {
         g.objects.sort_unstable();
     }
     map.into_values().collect()
+}
+
+/// Alle geöffneten normalen Apps (mit Dock-Symbol) als (Schlüssel, PID), auch wenn sie
+/// noch keinen Ton hatten. Der Schlüssel passt zu dem aus `group_by_app`.
+pub fn regular_apps() -> Vec<(String, i32)> {
+    let own_pid = std::process::id() as i32;
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular && !a.isTerminated())
+        .filter_map(|a| {
+            let pid = a.processIdentifier();
+            if pid <= 0 || pid == own_pid {
+                return None;
+            }
+            let key = a.bundleIdentifier().map(|s| s.to_string()).unwrap_or_else(|| format!("pid:{pid}"));
+            (key != crate::instance::BUNDLE_ID).then_some((key, pid))
+        })
+        .collect()
 }

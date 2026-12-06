@@ -1,8 +1,11 @@
 //! VolMix: Menüleisten-App mit Lautstärkeregler und Mute pro App.
 
 mod glass;
+mod login;
 
-use std::sync::{Arc, Mutex};
+use std::panic::AssertUnwindSafe;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -29,42 +32,77 @@ struct Snapshot {
     error: Option<String>,
 }
 
+/// Mixer sperren. Ist zuvor etwas schiefgegangen (Panik), wird trotzdem weitergearbeitet.
+fn lock(m: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wie `lock`, wartet aber höchstens `max`. Für das Beenden, damit nichts hängen bleibt.
+fn lock_for(m: &Mutex<Mixer>, max: Duration) -> Option<MutexGuard<'_, Mixer>> {
+    let start = Instant::now();
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) if start.elapsed() < max => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::WouldBlock) => return None,
+        }
+    }
+}
+
+/// VolMix beenden: Umleitungen entfernen, Einstellungen speichern, dann schließen.
+/// Läuft im Hintergrund und hat eine Notbremse, damit das Beenden nie hängen bleibt.
+fn quit_app(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(4));
+            volmix_audio::instance::hard_exit(0);
+        });
+        let mixer = app.state::<AppState>().mixer.clone();
+        if let Some(mut m) = lock_for(&mixer, Duration::from_secs(2)) {
+            m.shutdown();
+        }
+        app.exit(0);
+    });
+}
+
 // Alle Befehle laufen "async", also nicht im Haupt-Thread: Core-Audio-Aufrufe
 // können kurz blockieren und sollen die Oberfläche nicht einfrieren.
 
 #[tauri::command]
 async fn get_state(state: State<'_, AppState>) -> Result<Snapshot, String> {
-    let m = state.mixer.lock().unwrap();
-    Ok(Snapshot { output: m.output(), apps: m.apps(), error: m.last_error.clone() })
+    let m = lock(&state.mixer);
+    Ok(Snapshot { output: m.output(), apps: m.apps(), error: m.error() })
 }
 
 #[tauri::command]
 async fn set_volume(state: State<'_, AppState>, key: String, volume: f32) -> Result<(), String> {
-    state.mixer.lock().unwrap().set_volume(&key, volume);
+    lock(&state.mixer).set_volume(&key, volume);
     Ok(())
 }
 
 #[tauri::command]
 async fn set_muted(state: State<'_, AppState>, key: String, muted: bool) -> Result<(), String> {
-    state.mixer.lock().unwrap().set_muted(&key, muted);
+    lock(&state.mixer).set_muted(&key, muted);
     Ok(())
 }
 
 #[tauri::command]
 async fn set_output_volume(state: State<'_, AppState>, volume: f32) -> Result<(), String> {
-    state.mixer.lock().unwrap().set_output_volume(volume);
+    lock(&state.mixer).set_output_volume(volume);
     Ok(())
 }
 
 #[tauri::command]
 async fn set_output_muted(state: State<'_, AppState>, muted: bool) -> Result<(), String> {
-    state.mixer.lock().unwrap().set_output_muted(muted);
+    lock(&state.mixer).set_output_muted(muted);
     Ok(())
 }
 
 #[tauri::command]
 async fn set_output_device(state: State<'_, AppState>, id: u32) -> Result<(), String> {
-    state.mixer.lock().unwrap().set_output_device(id);
+    lock(&state.mixer).set_output_device(id);
     Ok(())
 }
 
@@ -91,9 +129,24 @@ async fn set_glass(window: WebviewWindow, rects: Vec<glass::GlassRect>) -> Resul
 }
 
 #[tauri::command]
-async fn quit(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.mixer.lock().unwrap().shutdown();
-    app.exit(0);
+async fn quit(app: AppHandle) -> Result<(), String> {
+    quit_app(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_login_item() -> Result<login::LoginState, String> {
+    Ok(login::state())
+}
+
+#[tauri::command]
+async fn set_login_item(enabled: bool) -> Result<login::LoginState, String> {
+    login::set(enabled)
+}
+
+#[tauri::command]
+async fn open_login_settings() -> Result<(), String> {
+    login::open_settings();
     Ok(())
 }
 
@@ -104,7 +157,7 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
         return;
     }
     let state = app.state::<AppState>();
-    if state.last_hidden.lock().unwrap().elapsed() < Duration::from_millis(250) {
+    if state.last_hidden.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < Duration::from_millis(250) {
         return;
     }
     // Fenster mittig unter dem Menüleisten-Symbol platzieren, aber nicht über den Bildschirmrand hinaus.
@@ -132,13 +185,45 @@ fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
 }
 
 fn main() {
+    // Nur eine VolMix-Instanz: ältere, noch laufende Kopien werden beendet.
+    volmix_audio::instance::quit_older_instances();
+
     let mixer = Arc::new(Mutex::new(Mixer::new()));
 
-    // Hintergrund: einmal pro Sekunde Apps und Ausgabegerät prüfen.
+    // Hintergrund: Apps und Ausgabegerät prüfen, jede Sekunde und sofort, wenn
+    // Core Audio eine Änderung meldet (z. B. eine App startet Ton).
+    let (tx, rx) = mpsc::channel::<()>();
+    volmix_audio::watch::watch(tx);
     let bg = mixer.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        bg.lock().unwrap().refresh();
+    std::thread::spawn(move || {
+        let exe = std::env::current_exe().ok();
+        let mut last_check = Instant::now();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(()) => {
+                    // Kurz sammeln: oft kommen mehrere Meldungen auf einmal.
+                    std::thread::sleep(Duration::from_millis(150));
+                    while rx.try_recv().is_ok() {}
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_secs(1)),
+            }
+
+            // Ist die App-Datei weg (z. B. Disk-Image ausgeworfen oder gelöscht),
+            // beendet sich VolMix sauber, statt ohne Grundlage weiterzulaufen.
+            if last_check.elapsed() >= Duration::from_secs(3) {
+                last_check = Instant::now();
+                if exe.as_ref().is_some_and(|p| !p.exists()) {
+                    if let Some(mut m) = lock_for(&bg, Duration::from_secs(2)) {
+                        m.shutdown();
+                    }
+                    volmix_audio::instance::hard_exit(0);
+                }
+            }
+
+            // Ein Fehler in einem Durchgang soll den Hintergrund-Thread nicht beenden.
+            let _ = std::panic::catch_unwind(AssertUnwindSafe(|| lock(&bg).refresh()));
+        }
     });
 
     tauri::Builder::default()
@@ -152,11 +237,17 @@ fn main() {
             set_output_device,
             fit_window,
             set_glass,
-            quit
+            quit,
+            get_login_item,
+            set_login_item,
+            open_login_settings
         ])
         .setup(|app| {
             // Kein Dock-Symbol, nur Menüleiste.
             app.set_activation_policy(ActivationPolicy::Accessory);
+
+            // Autostart beim Anmelden (Standard: an), im Hintergrund.
+            std::thread::spawn(login::on_startup);
 
             let quit = MenuItem::with_id(app, "quit", "VolMix beenden", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
@@ -168,8 +259,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
                     if event.id() == "quit" {
-                        app.state::<AppState>().mixer.lock().unwrap().shutdown();
-                        app.exit(0);
+                        quit_app(app);
                     }
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -189,7 +279,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(false) = event {
                 let _ = window.hide();
-                *window.state::<AppState>().last_hidden.lock().unwrap() = Instant::now();
+                *window.state::<AppState>().last_hidden.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             }
         })
         .run(tauri::generate_context!())

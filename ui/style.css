@@ -135,6 +135,20 @@ input[type="range"]:disabled { opacity: 0.4; }
 .drawer-item .item-icon svg { width: 15px; height: 15px; }
 .drawer-item.current .item-icon { background: var(--lav); color: #1d1d1f; }
 .drawer-item .item-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer-item .item-hint { display: block; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.drawer-foot { font-size: 11px; color: var(--text-2); padding: 6px 8px 0; }
+
+/* Ein/Aus-Schalter (z. B. „Beim Anmelden starten“) */
+.switch {
+  width: 34px; height: 20px; border-radius: 10px; flex: none; position: relative;
+  background: var(--track); transition: background 0.15s ease;
+}
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.15s ease;
+}
+.drawer-item.on .switch { background: var(--lav); }
+.drawer-item.on .switch::after { transform: translateX(14px); }
 
 /* App-Bubbles */
 .app-list { display: flex; flex-direction: column; gap: 10px; }

@@ -1,6 +1,7 @@
 //! Der Mixer: hält pro App den Zustand und baut Taps nur bei Bedarf.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -23,6 +24,25 @@ pub struct AppInfo {
     pub playing: bool,
 }
 
+/// Ein fehlgeschlagener Versuch, eine App zu regeln. Danach wird es erst nach einer
+/// Pause erneut versucht (2 s, 4 s, 8 s … höchstens 30 s), damit ein Fehler den Mac
+/// nicht im Sekundentakt belastet.
+struct Failure {
+    at: Instant,
+    count: u32,
+}
+
+impl Failure {
+    fn wait(&self) -> Duration {
+        Duration::from_secs((1u64 << self.count.min(5)).min(30))
+    }
+}
+
+/// Höchstens so viele neue Umleitungen pro Durchgang, damit jeder Durchgang kurz bleibt.
+const MAX_NEW_TAPS_PER_REFRESH: usize = 3;
+/// Schlüssel für Fehler beim Ausgabegerät.
+const OUTPUT_KEY: &str = "\u{0}output";
+
 #[derive(Default)]
 pub struct Mixer {
     store: Store,
@@ -30,9 +50,15 @@ pub struct Mixer {
     taps: HashMap<String, AppTap>,
     /// Apps, die in dieser Sitzung schon einmal Ton abgespielt haben.
     seen_playing: HashSet<String>,
+    /// Geöffnete normale Apps (mit Dock-Symbol). Sie stehen immer in der Liste.
+    regular: HashSet<String>,
     names: HashMap<String, String>,
     icons: HashMap<String, String>,
-    pub last_error: Option<String>,
+    failures: HashMap<String, Failure>,
+    /// Aktuelle Fehlermeldungen pro App.
+    errors: HashMap<String, String>,
+    /// Neu gebaute Umleitungen im aktuellen Durchgang.
+    new_taps: usize,
 }
 
 impl Mixer {
@@ -52,14 +78,28 @@ impl Mixer {
     fn refresh_inner(&mut self) {
         self.store.flush();
         let procs = procs::list_processes();
-        self.groups = procs::group_by_app(&procs);
+        let mut groups = procs::group_by_app(&procs);
+
+        // Alle geöffneten Apps zeigen, auch die, die noch keinen Ton hatten. Ihre
+        // Einstellung greift, sobald sie Ton ausgeben.
+        let regular = procs::regular_apps();
+        let mut known: HashSet<String> = groups.iter().map(|g| g.key.clone()).collect();
+        for (key, pid) in &regular {
+            if known.insert(key.clone()) {
+                groups.push(AppGroup { key: key.clone(), main_pid: *pid, objects: Vec::new(), running_output: false });
+            }
+        }
+        self.regular = regular.into_iter().map(|(k, _)| k).collect();
+        self.groups = groups;
 
         let current_uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
-        let live: HashSet<String> = self.groups.iter().map(|g| g.key.clone()).collect();
 
-        // Taps von beendeten Apps entfernen.
-        self.taps.retain(|k, _| live.contains(k));
+        // Beendete Apps vergessen.
+        self.taps.retain(|k, _| known.contains(k));
+        self.failures.retain(|k, _| known.contains(k));
+        self.errors.retain(|k, _| k == OUTPUT_KEY || known.contains(k));
 
+        self.new_taps = 0;
         for g in self.groups.clone() {
             if g.running_output {
                 self.seen_playing.insert(g.key.clone());
@@ -77,15 +117,18 @@ impl Mixer {
                 let icon = if is_system { icon::system_icon_data_url() } else { icon::icon_data_url(g.main_pid) };
                 self.icons.insert(g.key.clone(), icon.unwrap_or_default());
             }
-            self.reconcile(&g, &current_uid);
+            self.reconcile(&g, &current_uid, false);
         }
     }
 
     /// Sorgt dafür, dass genau dann ein (passender) Tap existiert, wenn nötig.
-    fn reconcile(&mut self, g: &AppGroup, current_uid: &str) {
+    fn reconcile(&mut self, g: &AppGroup, current_uid: &str, by_user: bool) {
         let setting = self.store.get(&g.key);
-        if setting.is_neutral() {
+        // Nichts zu tun: App auf 100 % oder (noch) ohne Ton-Prozess.
+        if setting.is_neutral() || g.objects.is_empty() {
             self.taps.remove(&g.key);
+            self.failures.remove(&g.key);
+            self.errors.remove(&g.key);
             return;
         }
         if let Some(t) = self.taps.get(&g.key) {
@@ -96,12 +139,29 @@ impl Mixer {
             // Prozesse oder Ausgabegerät haben sich geändert: neu bauen.
             self.taps.remove(&g.key);
         }
+        // Nach einem Fehler erst nach einer Pause erneut versuchen.
+        if let Some(f) = self.failures.get(&g.key) {
+            let wait = if by_user { Duration::from_secs(1) } else { f.wait() };
+            if f.at.elapsed() < wait {
+                return;
+            }
+        }
+        if !by_user && self.new_taps >= MAX_NEW_TAPS_PER_REFRESH {
+            return; // im nächsten Durchgang
+        }
+        self.new_taps += 1;
         match AppTap::new(&g.key, &g.objects, setting.gain()) {
             Ok(t) => {
                 self.taps.insert(g.key.clone(), t);
-                self.last_error = None;
+                self.failures.remove(&g.key);
+                self.errors.remove(&g.key);
             }
-            Err(e) => self.last_error = Some(format!("{}: {e}", g.key)),
+            Err(e) => {
+                let count = self.failures.get(&g.key).map_or(0, |f| f.count) + 1;
+                self.failures.insert(g.key.clone(), Failure { at: Instant::now(), count });
+                let name = self.names.get(&g.key).cloned().unwrap_or_else(|| fallback_name(&g.key));
+                self.errors.insert(g.key.clone(), format!("„{name}“ lässt sich gerade nicht regeln ({e})."));
+            }
         }
     }
 
@@ -109,7 +169,12 @@ impl Mixer {
         let mut v: Vec<AppInfo> = self
             .groups
             .iter()
-            .filter(|g| g.key == SYSTEM_KEY || self.seen_playing.contains(&g.key) || self.taps.contains_key(&g.key))
+            .filter(|g| {
+                g.key == SYSTEM_KEY
+                    || self.regular.contains(&g.key)
+                    || self.seen_playing.contains(&g.key)
+                    || self.taps.contains_key(&g.key)
+            })
             .map(|g| {
                 let s = self.store.get(&g.key);
                 AppInfo {
@@ -132,6 +197,13 @@ impl Mixer {
         v
     }
 
+    /// Aktuelle Fehlermeldung(en) für die Oberfläche.
+    pub fn error(&self) -> Option<String> {
+        let mut v: Vec<&String> = self.errors.values().collect();
+        v.sort();
+        (!v.is_empty()).then(|| v.into_iter().cloned().collect::<Vec<_>>().join("\n"))
+    }
+
     pub fn set_volume(&mut self, key: &str, volume: f32) {
         let mut s = self.store.get(key);
         s.volume = volume.clamp(0.0, 1.0);
@@ -148,7 +220,7 @@ impl Mixer {
         self.store.set(key, s);
         let uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
         if let Some(g) = self.groups.iter().find(|g| g.key == key).cloned() {
-            objc2::rc::autoreleasepool(|_| self.reconcile(&g, &uid));
+            objc2::rc::autoreleasepool(|_| self.reconcile(&g, &uid, true));
         }
     }
 }
@@ -161,9 +233,14 @@ impl Mixer {
 
     pub fn set_output_device(&mut self, id: u32) {
         match system::set_default_output(id) {
-            // Taps sofort auf das neue Gerät umbauen.
-            Ok(()) => self.refresh(),
-            Err(e) => self.last_error = Some(format!("Ausgabegerät: {e}")),
+            Ok(()) => {
+                self.errors.remove(OUTPUT_KEY);
+                // Taps sofort auf das neue Gerät umbauen.
+                self.refresh();
+            }
+            Err(e) => {
+                self.errors.insert(OUTPUT_KEY.to_string(), format!("Ausgabegerät: {e}"));
+            }
         }
     }
 

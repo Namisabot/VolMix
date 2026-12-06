@@ -34,7 +34,7 @@ async function pump(q) {
   while (q.next) {
     const { cmd, args } = q.next;
     q.next = null;
-    try { await invoke(cmd, args); } catch (e) { showError(String(e)); }
+    try { await invoke(cmd, args); } catch (e) { flashError(String(e)); }
   }
   q.busy = false;
 }
@@ -48,9 +48,19 @@ function setFill(slider, v) { slider.style.setProperty("--p", Math.round(v * 100
 
 const errorBox = document.getElementById("error");
 function showError(msg) {
-  errorBox.textContent = msg || "";
+  msg = msg || "";
+  if (errorBox.textContent === msg && errorBox.hidden === !msg) return;
+  errorBox.textContent = msg;
   errorBox.hidden = !msg;
   scheduleGlass();
+}
+// Fehler aus der Oberfläche selbst bleiben ein paar Sekunden stehen.
+let localError = "";
+let localErrorUntil = 0;
+function flashError(msg) {
+  localError = msg;
+  localErrorUntil = Date.now() + 6000;
+  showError(msg);
 }
 
 // ---------- Systembereich ----------
@@ -104,9 +114,52 @@ moreBtn.addEventListener("click", () => {
   closeDrawers();
   moreList.hidden = !open;
   moreBtn.classList.toggle("active", open);
+  if (open) loadLogin();
   scheduleGlass();
 });
 document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
+
+// ---------- Beim Anmelden starten ----------
+const loginBtn = document.getElementById("loginBtn");
+const loginHint = document.getElementById("loginHint");
+let login = null;
+function paintLogin() {
+  if (!login) return;
+  loginBtn.classList.toggle("on", login.enabled);
+  loginBtn.setAttribute("aria-checked", String(login.enabled));
+  let hint = "";
+  if (login.needs_approval) hint = "Bitte in den Systemeinstellungen erlauben";
+  else if (login.not_installed && !login.enabled) hint = "Zuerst in den Ordner „Programme“ ziehen";
+  loginHint.textContent = hint;
+  loginHint.hidden = !hint;
+  loginBtn.title = login.needs_approval ? "Öffnet Systemeinstellungen > Anmeldeobjekte" : "";
+  scheduleGlass();
+}
+async function loadLogin() {
+  try {
+    login = await invoke("get_login_item");
+    paintLogin();
+  } catch (e) {
+    flashError(String(e));
+  }
+}
+loginBtn.addEventListener("click", async () => {
+  if (!login) return;
+  if (login.needs_approval) {
+    invoke("open_login_settings").catch(() => {});
+    return;
+  }
+  try {
+    login = await invoke("set_login_item", { enabled: !login.enabled });
+    paintLogin();
+  } catch (e) {
+    flashError(String(e));
+    loadLogin();
+  }
+});
+if (window.__TAURI__.app) {
+  window.__TAURI__.app.getVersion().then((v) => (document.getElementById("version").textContent = "VolMix " + v)).catch(() => {});
+}
 
 function paintOutput() {
   const s = out.state;
@@ -138,7 +191,7 @@ function paintDevices() {
         s.current = d.id;
         closeDrawers();
         paintOutput();
-        try { await invoke("set_output_device", { id: d.id }); } catch (e) { showError(String(e)); }
+        try { await invoke("set_output_device", { id: d.id }); } catch (e) { flashError(String(e)); }
         refresh();
       });
       return b;
@@ -206,11 +259,24 @@ function paintRow(r) {
   r.el.classList.toggle("idle", !a.playing && !isSystem);
   r.el.title = isSystem
     ? "Systemtöne, Hinweise und andere macOS-Dienste"
-    : a.playing ? "" : "Spielt gerade keinen Ton ab";
+    : a.playing ? "" : "Spielt gerade keinen Ton ab. Die Einstellung gilt, sobald die App Ton ausgibt.";
 }
 
 // ---------- Daten holen ----------
+// Die Reihenfolge der Apps wird nur beim Öffnen übernommen. Solange das Fenster offen
+// ist, springen die Zeilen nicht (neue Apps kommen ans Ende).
+let reorder = true;
+let inflight = false;
 async function refresh() {
+  if (inflight) return; // nie mehrere Abfragen gleichzeitig
+  inflight = true;
+  try {
+    await refreshInner();
+  } finally {
+    inflight = false;
+  }
+}
+async function refreshInner() {
   let snap;
   try {
     snap = await invoke("get_state");
@@ -218,7 +284,7 @@ async function refresh() {
     showError(String(e));
     return;
   }
-  showError(snap.error);
+  showError(snap.error || (Date.now() < localErrorUntil ? localError : ""));
 
   if (!held("out")) out.state = snap.output;
   else if (out.state) {
@@ -236,8 +302,9 @@ async function refresh() {
     if (!held(app.key)) r.app = app;
     else r.app.playing = app.playing;
     paintRow(r);
-    list.append(r.el); // Reihenfolge wie von Rust geliefert
+    if (reorder || !r.el.isConnected) list.append(r.el);
   }
+  reorder = false;
   for (const [key, r] of rows) {
     if (!seen.has(key)) {
       r.el.remove();
@@ -293,5 +360,16 @@ document.addEventListener("keydown", (e) => {
 });
 
 refresh();
-setInterval(refresh, 1000);
+// Jede Sekunde aktualisieren, aber nur, solange das Fenster zu sehen ist.
+setInterval(() => {
+  if (!document.hidden) refresh();
+}, 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) reorder = true;
+  else refresh();
+});
 window.addEventListener("focus", refresh);
+window.addEventListener("blur", () => {
+  reorder = true;
+  closeDrawers();
+});

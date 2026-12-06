@@ -7,11 +7,18 @@ schwebende Glas-Bubbles im Stil von macOS Tahoe:
 - **Ton:** Gesamtlautstärke, Stumm-Knopf und Auswahl des Ausgabegeräts
   (z. B. Lautsprecher, Kopfhörer, Bildschirm)
 - **System:** Systemtöne, Hinweise und andere macOS-Dienste in einem Eintrag
-- **Apps:** jede App, die Ton abspielt, mit eigenem Regler und Stumm-Knopf
+- **Apps:** jede geöffnete App mit eigenem Regler und Stumm-Knopf, auch bevor sie
+  Ton abspielt. Apps, die gerade Ton abspielen, stehen beim Öffnen oben.
 
-Die Einstellungen werden pro App gespeichert und beim nächsten Start der App
-automatisch wieder angewendet. Über den ⋯-Knopf in der Ton-Bubble (oder per
-Rechtsklick auf das Symbol) lässt sich VolMix beenden.
+Die Einstellungen werden pro App gespeichert und automatisch angewendet, sobald die
+App Ton ausgibt, auch nach einem Neustart. Über den ⋯-Knopf in der Ton-Bubble lässt
+sich einstellen, ob VolMix beim Anmelden startet (Standard: an), und VolMix beenden
+(auch per Rechtsklick auf das Symbol).
+
+Es läuft immer nur ein VolMix: Beim Start wird eine ältere Kopie beendet, die noch
+läuft. Verschwindet die App-Datei (z. B. ein ausgeworfenes Disk-Image), beendet sich
+VolMix von selbst. Klappt das Regeln einer App einmal nicht, versucht VolMix es mit
+wachsenden Pausen erneut, damit der Mac nicht belastet wird.
 
 - Voraussetzung: macOS 14.2 oder neuer (entwickelt für macOS 26 Tahoe, Apple Silicon)
 - Kein Zusatztreiber nötig: VolMix nutzt die „Core Audio Process Taps“ von Apple.
@@ -27,7 +34,9 @@ Sobald du eine App leiser oder stumm stellst, leitet VolMix den Ton genau dieser
 Ausgabegerät aus. Stellst du sie zurück auf 100 %, wird die Umleitung wieder entfernt.
 
 Gespeicherte Lautstärken liegen in
-`~/Library/Application Support/VolMix/volumes.json`.
+`~/Library/Application Support/VolMix/volumes.json`, weitere Einstellungen in
+`settings.json` daneben. Der Autostart nutzt die Anmeldeobjekte von macOS
+(Systemeinstellungen → Allgemein → Anmeldeobjekte).
 
 ## Aufbau
 
@@ -37,9 +46,9 @@ Gespeicherte Lautstärken liegen in
 | `src-tauri/` | Die Menüleisten-App (Tauri 2) |
 | `ui/` | Die Oberfläche (HTML/CSS/JavaScript) |
 
-## Neue Version installieren
+## Installieren
 
-Jede neue Version erscheint unter
+Jede Version erscheint unter
 [Releases](https://github.com/Namisabot/VolMix/releases/latest) als `.dmg`-Datei,
 zusammen mit einer kurzen Anleitung zum Installieren.
 
