@@ -713,7 +713,7 @@ function scheduleGlass() {
 // Rust antwortet, wie hoch der Inhalt auf dem Bildschirm höchstens sein darf; darüber scrollt er.
 function contentSize() {
   const open = !side.hidden;
-  const settings = open ? moreList.scrollHeight + 20 : 0;
+  const settings = open ? moreList.scrollHeight + view.gap + 10 : 0;
   return {
     height: Math.ceil(Math.max(root.scrollHeight, settings)),
     side: open ? Math.ceil(side.offsetWidth) : 0,

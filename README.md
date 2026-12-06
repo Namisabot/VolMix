@@ -58,7 +58,7 @@ bubble, so you see every change right away.
   left it.
 - **Size and spacing:** click **⋯** in the Sound bubble. Under "Darstellung"
   (appearance), **Größe** (size) makes the bubbles smaller or larger (70 to 120 %) and
-  **Abstand** (spacing) sets the space between them. The window always stays on the
+  **Abstand** (spacing) sets the space between them and to the menu bar. The window always stays on the
   screen; if it doesn't fit, the list scrolls.
 - **Color:** also under "Darstellung", **Farbe wählen…** (choose color) opens a color
   wheel. The sliders show the color right away, **OK** keeps it. **Standard**

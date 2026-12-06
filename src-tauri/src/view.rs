@@ -61,7 +61,9 @@ pub fn anchor(window: &WebviewWindow, icon: tauri::Rect) -> Anchor {
         let (p, s) = (a.position.to_logical::<f64>(sf), a.size.to_logical::<f64>(sf));
         Area { x: p.x, y: p.y, w: s.width, h: s.height }
     });
-    Anchor { x: pos.x + size.width / 2.0, y: pos.y + size.height + 6.0, area }
+    // Das Fenster beginnt direkt unter der Menüleiste. Den Abstand bis zur ersten Bubble
+    // gibt die Oberfläche selbst (so groß wie der Abstand zwischen den Bubbles).
+    Anchor { x: pos.x + size.width / 2.0, y: pos.y + size.height, area }
 }
 
 /// Fenster an Inhalt und Bildschirm anpassen. Gibt zurück, wie hoch der Inhalt

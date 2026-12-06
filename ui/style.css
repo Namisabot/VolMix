@@ -59,7 +59,8 @@ body { display: flex; justify-content: flex-end; align-items: flex-start; }
   flex: none;
   width: 360px;
   gap: var(--gap);
-  padding: 10px;
+  /* Oben so viel Platz wie zwischen den Bubbles: der Abstand-Regler gilt auch zur Menüleiste. */
+  padding: var(--gap) 10px 10px;
   /* --max-h: so viel passt auf den Bildschirm (setzt main.js); der Rest scrollt */
   max-height: var(--max-h, 680px);
   overflow-y: auto;
@@ -68,10 +69,10 @@ body { display: flex; justify-content: flex-end; align-items: flex-start; }
 #root::-webkit-scrollbar, .settings::-webkit-scrollbar { display: none; }
 
 /* Einstellungen: eigene Bubble links neben „Ton“ */
-#side { flex: none; width: 310px; padding: 10px 0 10px 10px; }
+#side { flex: none; width: 310px; padding: var(--gap) 0 10px 10px; }
 .tile.settings {
   display: flex; flex-direction: column; gap: 2px; padding: 10px 6px 8px;
-  max-height: calc(var(--max-h, 680px) - 20px); overflow-y: auto; scrollbar-width: none;
+  max-height: calc(var(--max-h, 680px) - var(--gap) - 10px); overflow-y: auto; scrollbar-width: none;
 }
 
 /* Bubble: der Glas-Hintergrund kommt von macOS, darum hier kein eigener Hintergrund. */
