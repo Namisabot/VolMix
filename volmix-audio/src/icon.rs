@@ -1,15 +1,27 @@
-//! App-Name, Bundle-ID und Icon (als PNG-Data-URL) über NSRunningApplication.
+//! App-Infos (Bundle-ID, Art der App) und Icons (als PNG-Data-URL) über AppKit.
 
 use base64::Engine;
 use objc2::AnyThread;
 use objc2_app_kit::{
-    NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSRunningApplication,
+    NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext,
+    NSImage, NSRunningApplication, NSWorkspace,
 };
-use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
-pub fn bundle_id_for_pid(pid: i32) -> Option<String> {
+/// Was wir über die App hinter einer PID wissen.
+pub struct AppMeta {
+    pub bundle_id: Option<String>,
+    /// Normale App mit Dock-Symbol (keine Menüleisten-App, kein Hintergrunddienst).
+    pub regular: bool,
+}
+
+/// `None`, wenn es zu der PID keine "App" gibt (z. B. bei Systemdiensten).
+pub fn app_meta(pid: i32) -> Option<AppMeta> {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-    app.bundleIdentifier().map(|s| s.to_string())
+    Some(AppMeta {
+        bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
+        regular: app.activationPolicy() == NSApplicationActivationPolicy::Regular,
+    })
 }
 
 pub fn name_for_pid(pid: i32) -> Option<String> {
@@ -17,11 +29,22 @@ pub fn name_for_pid(pid: i32) -> Option<String> {
     app.localizedName().map(|s| s.to_string())
 }
 
-/// Rendert das App-Icon auf 64x64 px und liefert eine `data:image/png;base64,...` URL.
 pub fn icon_data_url(pid: i32) -> Option<String> {
-    const PX: isize = 64;
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-    let image = app.icon()?;
+    let icon = app.icon()?;
+    render_png(&icon)
+}
+
+/// Symbol für den Eintrag "System": das Icon der Systemeinstellungen.
+pub fn system_icon_data_url() -> Option<String> {
+    let ws = NSWorkspace::sharedWorkspace();
+    let icon = ws.iconForFile(&NSString::from_str("/System/Applications/System Settings.app"));
+    render_png(&icon)
+}
+
+/// Rendert ein Bild auf 64x64 px und liefert eine `data:image/png;base64,...` URL.
+fn render_png(image: &NSImage) -> Option<String> {
+    const PX: isize = 64;
     unsafe {
         let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
             NSBitmapImageRep::alloc(),

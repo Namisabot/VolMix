@@ -60,24 +60,40 @@ fn responsible_pid(pid: i32) -> i32 {
     if r > 0 { r } else { pid }
 }
 
-/// Systemdienste, die nicht als "App" im Mixer auftauchen sollen.
-fn is_system_noise(bundle_id: &str) -> bool {
-    matches!(
-        bundle_id,
-        "com.apple.audio.coreaudiod" | "com.apple.controlcenter" | "com.apple.springboard"
-    ) || bundle_id.starts_with("com.apple.audio.")
+/// Schlüssel des Sammel-Eintrags "System" (Systemtöne, loginwindow, Hintergrunddienste …).
+pub const SYSTEM_KEY: &str = "system";
+
+/// Prozesse, die gar nicht auftauchen sollen (der Audio-Dienst selbst).
+fn is_ignored(bundle_id: &str) -> bool {
+    bundle_id == "com.apple.audio.coreaudiod" || bundle_id.starts_with("com.apple.audio.")
 }
 
 pub fn group_by_app(procs: &[AudioProc]) -> Vec<AppGroup> {
     let mut map: BTreeMap<String, AppGroup> = BTreeMap::new();
     for p in procs {
-        if is_system_noise(&p.bundle_id) {
+        if is_ignored(&p.bundle_id) {
             continue;
         }
         let main_pid = responsible_pid(p.pid);
-        let key = crate::icon::bundle_id_for_pid(main_pid)
-            .or_else(|| (!p.bundle_id.is_empty()).then(|| p.bundle_id.clone()))
-            .unwrap_or_else(|| format!("pid:{main_pid}"));
+        let meta = crate::icon::app_meta(main_pid);
+        let bundle = meta
+            .as_ref()
+            .and_then(|m| m.bundle_id.clone())
+            .or_else(|| (!p.bundle_id.is_empty()).then(|| p.bundle_id.clone()));
+
+        // Zu "System" zählt alles, was keine eigene App ist (z. B. systemsoundserverd),
+        // und Apple-Dienste ohne Dock-Symbol (z. B. loginwindow). Menüleisten-Apps
+        // anderer Hersteller bleiben eigene Einträge.
+        let is_system = match &meta {
+            None => true,
+            Some(m) => !m.regular && bundle.as_deref().is_none_or(|b| b.starts_with("com.apple.")),
+        };
+        let key = if is_system {
+            SYSTEM_KEY.to_string()
+        } else {
+            bundle.unwrap_or_else(|| format!("pid:{main_pid}"))
+        };
+
         let g = map.entry(key.clone()).or_insert_with(|| AppGroup {
             key,
             main_pid,

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::procs::{self, AppGroup};
+use crate::procs::{self, AppGroup, SYSTEM_KEY};
 use crate::store::{Setting, Store};
 use crate::system::{self, OutputState};
 use crate::tap::AppTap;
@@ -64,12 +64,18 @@ impl Mixer {
             if g.running_output {
                 self.seen_playing.insert(g.key.clone());
             }
+            let is_system = g.key == SYSTEM_KEY;
             if !self.names.contains_key(&g.key) {
-                let name = icon::name_for_pid(g.main_pid).unwrap_or_else(|| fallback_name(&g.key));
+                let name = if is_system {
+                    "System".to_string()
+                } else {
+                    icon::name_for_pid(g.main_pid).unwrap_or_else(|| fallback_name(&g.key))
+                };
                 self.names.insert(g.key.clone(), name);
             }
             if !self.icons.contains_key(&g.key) {
-                self.icons.insert(g.key.clone(), icon::icon_data_url(g.main_pid).unwrap_or_default());
+                let icon = if is_system { icon::system_icon_data_url() } else { icon::icon_data_url(g.main_pid) };
+                self.icons.insert(g.key.clone(), icon.unwrap_or_default());
             }
             self.reconcile(&g, &current_uid);
         }
@@ -103,7 +109,7 @@ impl Mixer {
         let mut v: Vec<AppInfo> = self
             .groups
             .iter()
-            .filter(|g| self.seen_playing.contains(&g.key) || self.taps.contains_key(&g.key))
+            .filter(|g| g.key == SYSTEM_KEY || self.seen_playing.contains(&g.key) || self.taps.contains_key(&g.key))
             .map(|g| {
                 let s = self.store.get(&g.key);
                 AppInfo {
@@ -116,7 +122,13 @@ impl Mixer {
                 }
             })
             .collect();
-        v.sort_by(|a, b| b.playing.cmp(&a.playing).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        // "System" zuerst, dann Apps, die gerade Ton abspielen, dann alphabetisch.
+        v.sort_by(|a, b| {
+            (b.key == SYSTEM_KEY)
+                .cmp(&(a.key == SYSTEM_KEY))
+                .then_with(|| b.playing.cmp(&a.playing))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         v
     }
 

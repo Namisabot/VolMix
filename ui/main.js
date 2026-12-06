@@ -178,8 +178,11 @@ function paintRow(r) {
   r.mute.innerHTML = speakerIcon(a.muted, a.volume);
   r.mute.title = a.muted ? "Ton einschalten" : "Stumm schalten";
   r.el.classList.toggle("muted", a.muted);
-  r.el.classList.toggle("idle", !a.playing);
-  r.el.title = a.playing ? "" : "Spielt gerade keinen Ton ab";
+  const isSystem = a.key === "system";
+  r.el.classList.toggle("idle", !a.playing && !isSystem);
+  r.el.title = isSystem
+    ? "Systemtöne, Hinweise und andere macOS-Dienste"
+    : a.playing ? "" : "Spielt gerade keinen Ton ab";
 }
 
 // ---------- Daten holen ----------
