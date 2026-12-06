@@ -62,7 +62,9 @@ jobs:
           MINUTES: ${{ inputs.fuzz_minutes || 10 }}
         run: |
           mkdir -p "corpus/${{ matrix.target }}"
-          cargo fuzz run ${{ matrix.target }} "corpus/${{ matrix.target }}" -- \
+          # Ziel ausdrücklich angeben: Das fertig geladene cargo-fuzz würde sonst für
+          # "musl" bauen, wofür der Speicherprüfer (AddressSanitizer) nicht geht.
+          cargo fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }} "corpus/${{ matrix.target }}" -- \
             -max_total_time=$(( MINUTES * 60 )) -rss_limit_mb=4096 -print_final_stats=1
 
       - name: Testfälle aufheben
