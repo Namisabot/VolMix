@@ -6,6 +6,7 @@
 - **Order:** the sound runs through the plugins from top to bottom. Hold **⌘** and drag a plugin to change the order.
 - **Remember or not:** **Remember plugins per app** („Plugins pro App merken“) under **Plugins** decides whether VolMix keeps each app's plugins and their settings (default) or only while the app is running.
 - **Settings from the menu bar:** a right-click (or two-finger click) or a double-click on the VolMix icon opens VolMix with the settings already open. **Quit VolMix** („VolMix beenden“) is at the very bottom there; the small menu on right-click is gone.
+- **Fixed:** after an update was installed in the background, an app that VolMix turned down could go silent until VolMix was restarted. VolMix now installs an update only right before it restarts. This works from the next update after 0.8.0 on.
 - **Bug report:** **Export bug report** („Fehlerbericht exportieren“) right above **Quit VolMix** saves a text file with what VolMix is doing and its recent log, and shows it in the Finder. Handy to pass on when something doesn't work.
 
 If your VolMix is still in German, the steps below give the German labels in brackets.

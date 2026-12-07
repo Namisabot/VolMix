@@ -2,7 +2,7 @@
 
 use std::ffi::CStr;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,6 +31,8 @@ pub struct Shared {
     layout: AtomicU32,
     frames: AtomicU32,
     peak: AtomicU32,
+    /// Frames völliger Stille am Eingang seit dem letzten Ton (bzw. seit dem Start).
+    silent_frames: AtomicU64,
 }
 
 impl Shared {
@@ -41,6 +43,7 @@ impl Shared {
             layout: AtomicU32::new(0),
             frames: AtomicU32::new(0),
             peak: AtomicU32::new(0),
+            silent_frames: AtomicU64::new(0),
         })
     }
     pub fn set_gain(&self, gain: f32) {
@@ -78,16 +81,23 @@ impl AppTap {
         let sh = &self.shared;
         let layout = sh.layout.load(Ordering::Relaxed);
         format!(
-            "({} Hz, input {} buffers / {} channels, device inputs skipped {}, {} frames per buffer, last input peak {:.3}, output channels {}/{})",
+            "({} Hz, input {} buffers / {} channels, device inputs skipped {}, {} frames per buffer, last input peak {:.3}, silent for {:.1} s, output channels {}/{})",
             self.rate,
             layout >> 16,
             layout & 0xffff,
             self.skip_in,
             sh.frames.load(Ordering::Relaxed),
             f32::from_bits(sh.peak.load(Ordering::Relaxed)),
+            self.silence().as_secs_f64(),
             self.route.out_l + 1,
             self.route.out_r + 1,
         )
+    }
+
+    /// Wie lange am Eingang schon völlige Stille ankommt.
+    pub fn silence(&self) -> Duration {
+        let frames = self.shared.silent_frames.load(Ordering::Relaxed);
+        if self.rate > 0.0 { Duration::from_secs_f64(frames as f64 / self.rate) } else { Duration::ZERO }
     }
 }
 
@@ -280,6 +290,13 @@ unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferLis
     sh.layout.store(((ins.len() as u32).min(0xffff) << 16) | channels.min(0xffff), Ordering::Relaxed);
     sh.frames.store(frames, Ordering::Relaxed);
     sh.peak.store(peak.to_bits(), Ordering::Relaxed);
+    if frames > 0 {
+        if peak == 0.0 {
+            sh.silent_frames.fetch_add(u64::from(frames), Ordering::Relaxed);
+        } else {
+            sh.silent_frames.store(0, Ordering::Relaxed);
+        }
+    }
     let inputs = unsafe { buffers(input) }.iter().map(|b| {
         let data: &[f32] = match samples_ptr(b) {
             Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },

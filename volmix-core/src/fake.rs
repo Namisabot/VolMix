@@ -2,7 +2,7 @@
 //! macOS. Benutzt von den Unit-Tests, dem Dauertest (Soak) und den Zufallstests (Fuzz).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -55,9 +55,15 @@ pub struct FakeTap {
     gain: AtomicU32,
     live: Arc<AtomicUsize>,
     chain: Arc<SharedChain>,
+    silence_ms: AtomicU64,
 }
 
 impl FakeTap {
+    /// Wie lange schon nur Stille ankommt (als hinge der Ton bei macOS).
+    pub fn set_silence(&self, d: Duration) {
+        self.silence_ms.store(d.as_millis() as u64, Ordering::Relaxed);
+    }
+
     pub fn gain(&self) -> f32 {
         f32::from_bits(self.gain.load(Ordering::Relaxed))
     }
@@ -133,6 +139,9 @@ impl TapHandle for FakeTap {
     }
     fn describe(&self) -> String {
         format!("(fake, {} Hz)", self.chain.with(|c| c.sample_rate()))
+    }
+    fn silence(&self) -> Option<Duration> {
+        Some(Duration::from_millis(self.silence_ms.load(Ordering::Relaxed)))
     }
 }
 
@@ -324,6 +333,7 @@ impl Backend for FakeBackend {
             gain: AtomicU32::new(gain.to_bits()),
             live: self.live.clone(),
             chain: chain.clone(),
+            silence_ms: AtomicU64::new(0),
         })
     }
 

@@ -584,8 +584,10 @@ function paintUpdate(u) {
       break;
     case "ready": text = t("update.ready", { version: v }); button = t("update.install"); action = "install"; break;
     case "installing": text = t("update.installing", { version: v }); action = null; break;
+    // Geladen, wird von selbst installiert, sobald es passt; der Knopf macht es gleich.
+    case "waiting": text = t("update.waiting", { version: v }); button = t("update.install"); action = "install"; break;
     case "installed":
-      text = u.install_now ? t("update.installedSoon", { version: v }) : t("update.installed", { version: v });
+      text = t("update.installed", { version: v });
       button = t("update.restart");
       action = "install";
       break;

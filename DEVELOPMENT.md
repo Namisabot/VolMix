@@ -157,6 +157,13 @@ downloading and installing in `src-tauri/src/update.rs`.
 - **Channels:** official versions come from `releases/latest/download/latest.json`,
   test versions from `releases/download/snapshot/latest.json`. With "Auch
   Testversionen" (also test versions) the app asks both and takes the newer one.
+- **Install only right before the restart:** a downloaded update stays in memory and
+  replaces the app on disk only immediately before VolMix restarts (with "Install
+  right away" as soon as `may_restart` allows it). A VolMix that keeps running after
+  its app bundle was replaced got only silence from new process taps (seen on macOS
+  26.6, most likely because macOS checks the running ad-hoc signed code against the
+  replaced files), so the app it routes went quiet until VolMix restarted. The log shows `routing receives only silence` when a routed
+  app plays but nothing arrives.
 - **Lost key:** create a new key pair, put the public key into `tauri.conf.json` and
   the private one into the secret. Versions that are already installed then have to
   be updated by hand once.

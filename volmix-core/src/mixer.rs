@@ -106,6 +106,10 @@ pub trait TapHandle {
     fn describe(&self) -> String {
         String::new()
     }
+    /// Wie lange am Eingang schon völlige Stille ankommt (`None`: unbekannt).
+    fn silence(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Alles, was der Mixer vom System braucht.
@@ -142,6 +146,8 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Schlüssel für Fehler beim Ausgabegerät.
 const OUTPUT_ERROR_KEY: &str = "\u{0}output";
 /// Höchstens so viele Plugins pro Durchgang laden (beim Start mit vielen gemerkten).
+/// Ab so viel völliger Stille an der Umleitung einer spielenden App steht es im Protokoll.
+pub const SILENCE_NOTE: Duration = Duration::from_secs(5);
 pub const MAX_NEW_LOADS_PER_REFRESH: usize = 2;
 /// So oft werden die Einstellungen geladener Plugins gesichert.
 pub const SAVE_STATES_EVERY: Duration = Duration::from_secs(15);
@@ -193,6 +199,8 @@ pub struct Mixer<B: Backend> {
     own_bundle: String,
     groups: Vec<AppGroup>,
     taps: HashMap<String, B::Tap>,
+    /// Apps, deren Umleitung nur Stille bekommt, obwohl sie spielen (fürs Protokoll).
+    silent: HashSet<String>,
     /// Apps, die schon einmal Ton abgespielt haben (solange sie laufen).
     seen_playing: HashSet<String>,
     /// Geöffnete normale Apps. Sie stehen immer in der Liste.
@@ -231,6 +239,7 @@ impl<B: Backend> Mixer<B> {
             own_bundle: own_bundle.to_string(),
             groups: Vec::new(),
             taps: HashMap::new(),
+            silent: HashSet::new(),
             seen_playing: HashSet::new(),
             regular: HashSet::new(),
             names: HashMap::new(),
@@ -778,6 +787,39 @@ impl<B: Backend> Mixer<B> {
                 info!("{app}: plugin {id} works again");
             }
         }
+        self.watch_silence();
+    }
+
+    /// Ins Protokoll: Eine App spielt, aber an ihrer Umleitung kommt nur völlige Stille an
+    /// (so verstummt sie, denn macOS schaltet ihren eigenen Ton während der Umleitung ab).
+    fn watch_silence(&mut self) {
+        self.silent.retain(|k| self.taps.contains_key(k));
+        let mut changes = Vec::new();
+        for (key, tap) in &self.taps {
+            let playing = self.groups.iter().any(|g| &g.key == key && g.running_output);
+            let quiet = tap.silence().filter(|_| playing);
+            let flagged = self.silent.contains(key);
+            match quiet {
+                Some(d) if d >= SILENCE_NOTE && !flagged => changes.push((key.clone(), Some(d))),
+                Some(d) if d < SILENCE_NOTE && flagged => changes.push((key.clone(), None)),
+                None if flagged => changes.push((key.clone(), None)),
+                _ => {}
+            }
+        }
+        for (key, quiet) in changes {
+            let app = self.label(&key);
+            let playing = self.groups.iter().any(|g| g.key == key && g.running_output);
+            match quiet {
+                Some(d) => {
+                    warn!("{app}: routing receives only silence for {} s while the app is playing", d.as_secs());
+                    self.silent.insert(key);
+                }
+                None => {
+                    info!("{app}: {}", if playing { "sound arrives at the routing again" } else { "stopped playing" });
+                    self.silent.remove(&key);
+                }
+            }
+        }
     }
 
     /// Zustand für den Fehlerbericht: Einstellungen und alle Apps, an denen VolMix etwas
@@ -1217,6 +1259,44 @@ mod tests {
         assert_eq!(m.backend().live_plugins(), 0);
         let saved = m.store().fx().app("b.app").unwrap().chain[0].state.clone();
         assert_eq!(saved.as_deref(), Some("au:aufx:eqlz:fake#9"));
+    }
+
+    #[test]
+    fn silence_at_routing_is_noted() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        let mut m = mixer(b);
+        m.set_volume("a.app", 0.5);
+        let quiet = |m: &Mixer<FakeBackend>, d: Duration| m.tap("a.app").expect("Umleitung").set_silence(d);
+
+        // Kurze Stille (Pause im Lied): nichts. Lange Stille, während die App spielt: notiert, einmal.
+        quiet(&m, Duration::from_secs(2));
+        m.refresh();
+        assert!(m.silent.is_empty());
+        quiet(&m, SILENCE_NOTE);
+        m.refresh();
+        assert!(m.silent.contains("a.app"));
+        m.refresh();
+        assert_eq!(m.silent.len(), 1);
+        // Ton kommt wieder an
+        quiet(&m, Duration::ZERO);
+        m.refresh();
+        assert!(m.silent.is_empty());
+        // Die App hört auf zu spielen: keine Stille mehr, die auffällt
+        quiet(&m, Duration::from_secs(60));
+        m.refresh();
+        assert!(m.silent.contains("a.app"));
+        m.backend_mut().set_playing(10, false);
+        m.refresh();
+        assert!(m.silent.is_empty());
+        // Umleitung weg (100 %): vergessen
+        m.backend_mut().set_playing(10, true);
+        m.refresh();
+        assert!(m.silent.contains("a.app"));
+        m.set_volume("a.app", 1.0);
+        m.refresh();
+        assert!(m.tap("a.app").is_none() && m.silent.is_empty());
     }
 
     #[test]

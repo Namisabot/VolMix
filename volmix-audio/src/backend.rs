@@ -86,4 +86,8 @@ impl TapHandle for AppTap {
     fn describe(&self) -> String {
         AppTap::describe(self)
     }
+
+    fn silence(&self) -> Option<std::time::Duration> {
+        Some(AppTap::silence(self))
+    }
 }

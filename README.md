@@ -161,8 +161,10 @@ updates with a valid signature. You can change this in the **⋯** settings unde
   downloads new versions on its own. When it is off, VolMix only looks when you click
   **Check now** („Jetzt suchen“).
 - **Install right away** („Sofort installieren“; only shown when automatic updates are
-  on, default: off): when it is on, VolMix installs an update right away and restarts
-  as soon as its window is closed and no app that you turned down is playing sound.
+  on, default: off): when it is on, VolMix installs a downloaded update without asking:
+  as soon as its window is closed and no app that you turned down or gave plugins is
+  playing sound, it installs the update and restarts. **Install** („Installieren“) in
+  the settings does it right away.
   When it is off, VolMix only downloads the update and asks at the top of the window
   whether to install it.
 - **Include test versions** („Auch Testversionen“, default: off): also gets the

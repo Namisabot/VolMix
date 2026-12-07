@@ -27,6 +27,10 @@ pub enum Phase {
     Downloading { version: String, percent: Option<u8> },
     /// Geladen, wartet auf „Installieren“
     Ready { version: String },
+    /// Geladen; wird ohne Nachfrage installiert und gestartet, sobald VolMix neu starten
+    /// darf. Erst dann wird die App-Datei ausgetauscht: Läuft die alte Version mit
+    /// ausgetauschter App-Datei weiter, liefert macOS ihr beim Abgreifen nur Stille.
+    Waiting { version: String },
     Installing { version: String },
     /// Installiert, wird mit dem nächsten Neustart von VolMix aktiv
     Installed { version: String },
@@ -156,7 +160,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
     }
     // Ein geladenes oder installiertes Update nicht wieder verwerfen.
     let phase = lock(&u.phase).clone();
-    if matches!(phase, Phase::Ready { .. } | Phase::Installing { .. } | Phase::Installed { .. }) {
+    if matches!(phase, Phase::Ready { .. } | Phase::Waiting { .. } | Phase::Installing { .. } | Phase::Installed { .. }) {
         u.running.store(false, Ordering::SeqCst);
         return;
     }
@@ -192,13 +196,10 @@ async fn download(app: &AppHandle, update: Update, prefs: UpdatePrefs) -> Result
         )
         .await
         .map_err(|e| e.to_string())?;
-    if prefs.installs_silently() {
-        install(&update, &bytes)?;
-        Ok(Phase::Installed { version })
-    } else {
-        *lock(&u.pending) = Some((update, bytes));
-        Ok(Phase::Ready { version })
-    }
+    // Noch nicht installieren: Die App-Datei wird erst direkt vor dem Neustart ersetzt.
+    *lock(&u.pending) = Some((update, bytes));
+    log::info!("update {version} downloaded");
+    Ok(if prefs.installs_silently() { Phase::Waiting { version } } else { Phase::Ready { version } })
 }
 
 fn install(update: &Update, bytes: &[u8]) -> Result<(), String> {
@@ -223,11 +224,13 @@ pub fn install_pending(app: &AppHandle) -> Result<(), String> {
     u.set_phase(Phase::Installing { version: version.clone() });
     match install(&update, &bytes) {
         Ok(()) => {
+            log::info!("update {version} installed, restarting");
             u.set_phase(Phase::Installed { version });
             crate::restart_app(app);
             Ok(())
         }
         Err(e) => {
+            log::warn!("update {version} could not be installed: {e}");
             let message = friendly(&e);
             u.set_phase(Phase::Failed { detail: e });
             Err(message)
@@ -240,7 +243,8 @@ fn friendly(e: &str) -> String {
 }
 
 /// Im Hintergrund: eine Minute nach dem Start und dann alle 6 Stunden suchen. Ein ohne
-/// Nachfrage installiertes Update wird aktiv, sobald VolMix ungestört neu starten kann.
+/// Nachfrage geladenes Update wird installiert und aktiv, sobald VolMix ungestört neu
+/// starten kann.
 pub fn spawn_loop(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(core::FIRST_CHECK_DELAY_SECS)).await;
@@ -251,12 +255,18 @@ pub fn spawn_loop(app: AppHandle) {
             if core::check_due(&prefs, last, now_secs()) {
                 check(&app, false).await;
             }
-            let installed = matches!(*lock(&u.phase), Phase::Installed { .. });
-            if installed && prefs.installs_silently() {
-                let visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
-                if core::may_restart(visible, crate::audio_busy(&app)) {
-                    crate::restart_app(&app);
+            // „Sofort installieren“ inzwischen an- oder ausgeschaltet: wartet bzw. fragt.
+            let phase = lock(&u.phase).clone();
+            match phase {
+                Phase::Waiting { version } if !prefs.installs_silently() => u.set_phase(Phase::Ready { version }),
+                Phase::Ready { version } if prefs.installs_silently() => u.set_phase(Phase::Waiting { version }),
+                Phase::Waiting { .. } | Phase::Installed { .. } => {
+                    let visible = app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false));
+                    if core::may_restart(visible, crate::audio_busy(&app)) {
+                        let _ = install_pending(&app);
+                    }
                 }
+                _ => {}
             }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
