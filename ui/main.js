@@ -55,6 +55,7 @@ const ICONS = {
   wave: '<svg viewBox="0 0 24 24"><path d="M3 12h2.5l2-5 3 10 3-13 3 13 2-5H21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   power: '<svg viewBox="0 0 24 24"><path d="M12 4v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.5 7a7 7 0 1 0 9 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
   arrow: '<svg class="fold-arrow" viewBox="0 0 24 24"><path d="M9.5 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 const speakerIcon = (muted, v) => (muted || v === 0 ? ICONS.muted : v < 0.34 ? ICONS.speaker0 : v < 0.67 ? ICONS.speaker1 : ICONS.speaker2);
@@ -894,7 +895,16 @@ function loadPlugins(rescan) {
   return pluginsLoading;
 }
 
+// Plugin-Format aus der Kennung („au:…“, „vst3:…“, „clap:…“) als kleines Schild.
+const FORMATS = { au: "AU", vst3: "VST3", clap: "CLAP" };
+function formatBadge(id) {
+  const f = FORMATS[String(id).split(":")[0]] || "";
+  return f ? `<span class="fmt">${f}</span>` : "";
+}
+
 const pluginList = document.getElementById("pluginList");
+const folderList = document.getElementById("folderList");
+const addFolderBtn = document.getElementById("addFolderBtn");
 const pluginCount = document.getElementById("pluginCount");
 const rescanBtn = document.getElementById("rescanBtn");
 const rememberFxBtn = document.getElementById("rememberFxBtn");
@@ -915,8 +925,8 @@ function paintPluginSettings() {
     const b = document.createElement("button");
     b.className = "drawer-item";
     b.setAttribute("role", "switch");
-    b.innerHTML = '<span class="item-name"></span><span class="switch" aria-hidden="true"></span>';
-    b.querySelector(".item-name").textContent = p.name;
+    b.innerHTML = `<span class="item-name"><span></span>${formatBadge(p.id)}</span><span class="switch" aria-hidden="true"></span>`;
+    b.querySelector(".item-name span").textContent = p.name;
     b.title = p.maker ? p.name + " · " + p.maker : p.name;
     setSwitch(b, p.enabled);
     b.addEventListener("click", async () => {
@@ -934,9 +944,52 @@ function paintPluginSettings() {
     items.push(n);
   }
   pluginList.replaceChildren(...items);
+  paintFolders();
   paintPluginCount();
   scheduleGlass();
 }
+// Ordner für VST3 und CLAP: die Standardordner von macOS (immer dabei) und eigene.
+function paintFolders() {
+  const folders = plugins.folders || [];
+  folderList.replaceChildren(
+    ...folders.map((f) => {
+      const row = document.createElement("div");
+      row.className = "drawer-item compact folder-row";
+      row.innerHTML = `<span class="item-icon">${ICONS.folder}</span><span class="item-name"><span></span><span class="item-hint"></span></span>`;
+      row.querySelector(".item-name span").textContent = f.standard ? t("plugins.folderStandard") : f.path.split("/").pop();
+      row.querySelector(".item-hint").textContent = f.standard ? t("plugins.folderStandardHint") : f.path;
+      row.title = f.standard ? (f.paths || []).join("\n") : f.path;
+      if (!f.standard) {
+        const x = document.createElement("button");
+        x.className = "fx-mini remove";
+        x.innerHTML = ICONS.close;
+        x.title = t("plugins.removeFolder");
+        x.setAttribute("aria-label", t("plugins.removeFolder") + ": " + f.path);
+        x.addEventListener("click", async () => {
+          try {
+            plugins = await invoke("remove_plugin_folder", { path: f.path });
+            paintPluginSettings();
+          } catch (e) {
+            flashError(String(e));
+          }
+        });
+        row.append(x);
+      }
+      return row;
+    }),
+  );
+}
+addFolderBtn.addEventListener("click", async () => {
+  try {
+    const list = await invoke("add_plugin_folder");
+    if (list) {
+      plugins = list;
+      paintPluginSettings();
+    }
+  } catch (e) {
+    flashError(String(e));
+  }
+});
 function paintPluginCount() {
   if (!plugins) return;
   const found = plugins.plugins.length;
@@ -966,8 +1019,8 @@ function paintFxPick(r) {
     const inside = used.has(p.id);
     const b = document.createElement("button");
     b.className = "drawer-item compact" + (inside ? " current used" : "");
-    b.innerHTML = `<span class="item-icon">${ICONS.wave}</span><span class="item-name"><span></span><span class="item-hint"></span></span>`;
-    b.querySelector(".item-name span").textContent = p.name;
+    b.innerHTML = `<span class="item-icon">${ICONS.wave}</span><span class="item-name"><span><span></span>${formatBadge(p.id)}</span><span class="item-hint"></span></span>`;
+    b.querySelector(".item-name span span").textContent = p.name;
     b.querySelector(".item-hint").textContent = inside ? (p.maker ? p.maker + " · " : "") + t("plugins.added") : p.maker;
     if (inside || full) b.disabled = true;
     b.addEventListener("click", async () => {
@@ -1022,7 +1075,7 @@ function paintFx(r) {
     const el = document.createElement("div");
     el.className = "fx-item" + (f.on ? "" : " off") + (f.status !== "ok" ? " " + f.status : "");
     el.dataset.id = f.id;
-    el.innerHTML = `<button class="fx-open"><span class="fx-ic">${ICONS.wave}</span><span class="fx-name"><span></span><small></small></span></button><button class="fx-mini power${f.on ? " on" : ""}">${ICONS.power}</button><button class="fx-mini remove">${ICONS.close}</button>`;
+    el.innerHTML = `<button class="fx-open"><span class="fx-ic">${ICONS.wave}</span><span class="fx-name"><span></span><small></small>${formatBadge(f.id)}</span></button><button class="fx-mini power${f.on ? " on" : ""}">${ICONS.power}</button><button class="fx-mini remove">${ICONS.close}</button>`;
     const open = el.querySelector(".fx-open");
     open.querySelector(".fx-name span").textContent = f.name;
     open.querySelector("small").textContent = f.maker;

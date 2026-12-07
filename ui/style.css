@@ -268,6 +268,13 @@ body.cmd .fx-item, body.cmd .fx-item button { cursor: grab; }
 .fx-mini:hover { background: var(--hover); color: var(--text); }
 .fx-mini.on { color: var(--lav); }
 .fx-mini:focus-visible, .fx-open:focus-visible, .fx-head:focus-visible { outline: 1.5px solid var(--lav); }
+/* Format eines Plugins (AU, VST3, CLAP) als kleines Schild */
+.fmt {
+  display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--text-2);
+  font-size: 9px; font-weight: 600; line-height: 13px; letter-spacing: 0.02em; color: var(--text-2); vertical-align: 1px;
+}
+.folder-row { cursor: default; }
+.folder-row:hover { background: none; }
 /* Einstellungen: Plugins nach Hersteller */
 .fx-group { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 6px 8px 2px; }
 #pluginList .drawer-item { padding: 4px 8px; }
