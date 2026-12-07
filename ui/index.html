@@ -129,12 +129,11 @@
             <button id="rescanBtn" class="mini-btn" data-i18n="plugins.rescan"></button>
           </div>
           <!-- Ordner für VST3 und CLAP (Audio Units kommen immer aus den Ordnern von macOS) -->
-          <div class="fx-group" data-i18n="plugins.folders"></div>
+          <div class="folder-head">
+            <span class="fx-group" data-i18n="plugins.folders"></span>
+            <button id="addFolderBtn" class="mini-btn with-icon"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><path d="M12 10.5v6M9 13.5h6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg><span data-i18n="plugins.addFolder"></span></button>
+          </div>
           <div id="folderList"></div>
-          <button id="addFolderBtn" class="drawer-item compact">
-            <span class="item-icon"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10.5v6M9 13.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <span class="item-name" data-i18n="plugins.addFolder"></span>
-          </button>
         </div>
       </div>
       <!-- Ausgeblendete Apps: nur da, wenn es welche gibt -->
