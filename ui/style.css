@@ -287,8 +287,8 @@ body.cmd .fx-item, body.cmd .fx-item button { cursor: grab; }
 .folder-row { cursor: default; }
 .folder-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 0 0; }
 .folder-head .fx-group { padding-top: 2px; padding-bottom: 0; }
-.mini-btn.with-icon { display: inline-flex; align-items: center; gap: 5px; padding-left: 9px; }
-.mini-btn.with-icon svg { width: 14px; height: 14px; flex: none; }
+.mini-btn.with-icon { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; padding: 2px 8px 2px 6px; border-radius: 7px; }
+.mini-btn.with-icon svg { width: 12px; height: 12px; flex: none; }
 .folder-row:hover { background: none; }
 /* Einstellungen: Plugins nach Hersteller */
 .fx-group { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 6px 8px 2px; }
