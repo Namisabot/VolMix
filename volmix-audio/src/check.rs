@@ -139,9 +139,9 @@ fn check_in_child(p: &PluginInfo) -> PluginCheck {
         .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
     match (status, answer) {
         (Some(s), Some(v)) if s.success() => {
-            let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_string();
-            c.window = text("window");
-            c.sound = text("sound");
+            let field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_string();
+            c.window = field("window");
+            c.sound = field("sound");
         }
         (None, _) => c.window = format!("⚠ no answer within {} s", CHECK_TIMEOUT.as_secs()),
         (Some(s), _) => {
