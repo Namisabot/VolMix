@@ -266,6 +266,7 @@ const LAVENDER = "#a993f0";
 const view = {
   scale: 1, gap: 10, expanded: false, accent: null, bubbles: true,
   lang: null, app_open: false, look_open: false, update_open: true, plugins_open: false, hidden_open: false,
+  fx_apple_open: false, fx_au_open: false, fx_vst3_open: false, fx_clap_open: false,
 };
 const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
@@ -908,15 +909,15 @@ const addFolderBtn = document.getElementById("addFolderBtn");
 const pluginCount = document.getElementById("pluginCount");
 const rescanBtn = document.getElementById("rescanBtn");
 const rememberFxBtn = document.getElementById("rememberFxBtn");
-// Gefundene Plugins in vier aufklappbaren Gruppen (Nami-Vorgabe): Audio Units von Apple,
-// Audio Units anderer Hersteller, VST3, CLAP. Darin nach Hersteller.
+// Gefundene Plugins in vier aufklappbaren Gruppen: Audio Units von Apple, Audio Units
+// anderer Hersteller, VST3, CLAP. Darin nach Hersteller. Auf- und zugeklappt wird in
+// view.json gemerkt (fx_<Gruppe>_open).
 const PLUGIN_GROUPS = [
-  { key: "apple", title: "plugins.groupApple", has: (id) => id.startsWith("au:") && id.endsWith(":appl") },
-  { key: "au", title: "plugins.groupAu", has: (id) => id.startsWith("au:") && !id.endsWith(":appl") },
-  { key: "vst3", title: "plugins.groupVst3", has: (id) => id.startsWith("vst3:"), always: true },
-  { key: "clap", title: "plugins.groupClap", has: (id) => id.startsWith("clap:"), always: true },
+  { key: "apple", title: "plugins.groupApple", none: "plugins.groupNoneAu", has: (id) => id.startsWith("au:") && id.endsWith(":appl") },
+  { key: "au", title: "plugins.groupAu", none: "plugins.groupNoneAu", has: (id) => id.startsWith("au:") && !id.endsWith(":appl") },
+  { key: "vst3", title: "plugins.groupVst3", none: "plugins.groupNone", has: (id) => id.startsWith("vst3:"), always: true },
+  { key: "clap", title: "plugins.groupClap", none: "plugins.groupNone", has: (id) => id.startsWith("clap:"), always: true },
 ];
-const groupOpen = {};
 function pluginSwitch(p) {
   const b = document.createElement("button");
   b.className = "drawer-item";
@@ -952,7 +953,7 @@ function paintPluginSettings() {
   for (const g of PLUGIN_GROUPS) {
     const list = all.filter((p) => g.has(p.id));
     if (!list.length && !g.always) continue;
-    const open = !!groupOpen[g.key];
+    const open = !!view[`fx_${g.key}_open`];
     const head = document.createElement("button");
     head.className = "plug-group";
     head.dataset.group = g.key;
@@ -961,9 +962,9 @@ function paintPluginSettings() {
     head.querySelector(".plug-title").textContent = t(g.title);
     head.querySelector(".plug-count").textContent = groupCount(g);
     head.addEventListener("click", () => {
-      groupOpen[g.key] = !groupOpen[g.key];
+      view[`fx_${g.key}_open`] = !open;
       paintPluginSettings();
-      fitWindow(false);
+      saveView();
     });
     items.push(head);
     if (!open) continue;
@@ -983,7 +984,7 @@ function paintPluginSettings() {
     if (!list.length) {
       const n = document.createElement("div");
       n.className = "fx-note";
-      n.textContent = t("plugins.groupNone");
+      n.textContent = plugins.scanning && g.always ? t("plugins.scanning") : t(g.none);
       body.append(n);
     }
     items.push(body);
@@ -1001,8 +1002,9 @@ function paintFolders() {
       const row = document.createElement("div");
       row.className = "drawer-item compact folder-row";
       row.innerHTML = `<span class="item-icon">${ICONS.folder}</span><span class="item-name"><span></span><span class="item-hint"></span></span>`;
-      row.querySelector(".item-name span").textContent = f.standard ? t("plugins.folderStandard") : f.path.split("/").pop();
-      row.querySelector(".item-hint").textContent = f.standard ? t("plugins.folderStandardHint") : f.path;
+      const shown = f.shown || f.path;
+      row.querySelector(".item-name span").textContent = f.standard ? t("plugins.folderStandard") : shown.split("/").pop() || shown;
+      row.querySelector(".item-hint").textContent = f.standard ? t("plugins.folderStandardHint") : shown;
       row.title = f.standard ? (f.paths || []).join("\n") : f.path;
       if (!f.standard) {
         const x = document.createElement("button");
@@ -1039,7 +1041,17 @@ function paintPluginCount() {
   if (!plugins) return;
   const found = plugins.plugins.length;
   const active = plugins.plugins.filter((p) => p.enabled).length;
-  pluginCount.textContent = found ? t("plugins.count", { found, active }) : "";
+  const count = found ? t("plugins.count", { found, active }) : "";
+  pluginCount.textContent = plugins.scanning ? (count ? count + " · " : "") + t("plugins.scanning") : count;
+}
+// Die Suche nach VST3 und CLAP läuft im Hintergrund: Ändert sich ihr Stand, die Liste
+// neu holen (nur, wenn sie schon einmal geholt wurde).
+let scanSeen = null;
+function followPluginScan(scan) {
+  if (!scan) return;
+  const now = scan.version + (scan.running ? "+" : "");
+  if (scanSeen !== null && now !== scanSeen && plugins) loadPlugins(false);
+  scanSeen = now;
 }
 rememberFxBtn.addEventListener("click", async () => {
   if (!plugins) return;
@@ -1335,6 +1347,7 @@ async function refreshInner() {
   const hidden = snap.hidden || [];
   paintHidden(hidden);
   paintUpdate(snap.update);
+  followPluginScan(snap.plugin_scan);
   empty.hidden = snap.apps.length > 0;
   empty.textContent = hidden.length ? t("apps.allHidden") : t("apps.none");
   scheduleGlass();

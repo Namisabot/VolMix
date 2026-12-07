@@ -2,9 +2,9 @@
 //! im Audio-Thread läuft.
 //!
 //! Hier steht nichts über ein bestimmtes Plugin-Format. Ein Plugin hat eine Kennung mit
-//! dem Format vorne („au:…“ für Audio Units, später „clap:…“ und „vst3:…“), und die
-//! macOS-Seite liefert für jedes geladene Plugin ein [`Effect`]. So passen weitere
-//! Formate später dazu, ohne dass sich hier etwas ändert.
+//! dem Format vorne („au:…“ für Audio Units, „clap:…“ und „vst3:…“), und die macOS-Seite
+//! liefert für jedes geladene Plugin ein [`Effect`]. So passen weitere Formate dazu, ohne
+//! dass sich hier etwas ändert.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -23,6 +23,9 @@ pub const MAX_SLOTS: usize = 8;
 pub const MAX_STATE: usize = 4 << 20;
 /// Längste Kennung, längster Name.
 const MAX_ID: usize = 200;
+/// Höchstens so viele eigene Ordner für VST3 und CLAP, mit höchstens so langem Pfad.
+pub const MAX_FOLDERS: usize = 32;
+const MAX_PATH: usize = 1024;
 const MAX_NAME: usize = 200;
 /// So viele Frames verarbeiten die Plugins höchstens auf einmal (längere Puffer in Stücken).
 pub const MAX_FRAMES: usize = 4096;
@@ -75,12 +78,64 @@ pub struct FxConfig {
     /// In den Einstellungen aktivierte Plugins: nur sie stehen beim Puzzleteil zur Wahl.
     pub enabled: BTreeSet<String>,
     pub apps: BTreeMap<String, AppFx>,
+    /// Eigene Ordner, in denen zusätzlich nach VST3- und CLAP-Plugins gesucht wird (die
+    /// Standardordner von macOS gehören immer dazu und stehen hier nicht).
+    pub folders: Vec<String>,
 }
 
 impl Default for FxConfig {
     fn default() -> Self {
-        Self { remember: true, enabled: BTreeSet::new(), apps: BTreeMap::new() }
+        Self {
+            remember: true,
+            enabled: BTreeSet::new(),
+            apps: BTreeMap::new(),
+            folders: Vec::new(),
+        }
     }
+}
+
+/// Die Standardordner von macOS für VST3 und CLAP (zum Anzeigen; „~“ = Benutzerordner).
+/// Dort sucht VolMix immer.
+pub const STANDARD_FOLDERS: [&str; 4] = [
+    "/Library/Audio/Plug-Ins/VST3",
+    "~/Library/Audio/Plug-Ins/VST3",
+    "/Library/Audio/Plug-Ins/CLAP",
+    "~/Library/Audio/Plug-Ins/CLAP",
+];
+
+/// Pfad zum Anzeigen: der Benutzerordner `home` wird zu „~“.
+pub fn shown_path(path: &str, home: Option<&str>) -> String {
+    match home
+        .map(|h| h.trim_end_matches('/'))
+        .filter(|h| h.len() > 1)
+    {
+        Some(h) if path == h => "~".into(),
+        Some(h)
+            if path
+                .strip_prefix(h)
+                .is_some_and(|rest| rest.starts_with('/')) =>
+        {
+            format!("~{}", &path[h.len()..])
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// Pfad eines eigenen Plugin-Ordners prüfen: vollständig (beginnt mit „/“), ohne
+/// Steuerzeichen, nicht zu lang. Gibt ihn ohne „/“ am Ende zurück.
+pub fn clean_folder(path: &str) -> Option<String> {
+    let p = path.trim();
+    let p = if p.len() > 1 {
+        p.trim_end_matches('/')
+    } else {
+        p
+    };
+    let ok = p.starts_with('/')
+        && p.len() > 1
+        && p.len() <= MAX_PATH
+        && !p.chars().any(char::is_control);
+    let no_dots = p.split('/').all(|part| part != "." && part != "..");
+    (ok && no_dots).then(|| p.to_string())
 }
 
 /// Kennung prüfen: Format vorne, nur einfache Zeichen, nicht zu lang.
@@ -140,9 +195,30 @@ impl FxConfig {
                 }
             }
         }
-        let remember = map.get("remember").and_then(Value::as_bool).unwrap_or(d.remember);
+        let remember = map
+            .get("remember")
+            .and_then(Value::as_bool)
+            .unwrap_or(d.remember);
+        let mut folders: Vec<String> = Vec::new();
+        for f in map
+            .get("folders")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(clean_folder)
+        {
+            if folders.len() < MAX_FOLDERS && !folders.contains(&f) {
+                folders.push(f);
+            }
+        }
         // Ohne „merken“ bringt die Datei keine Plugins pro App mit.
-        Self { remember, enabled, apps: if remember { apps } else { BTreeMap::new() } }
+        Self {
+            remember,
+            enabled,
+            apps: if remember { apps } else { BTreeMap::new() },
+            folders,
+        }
     }
 
     /// Inhalt von plugins.json (ohne „merken“ nur die Einstellungen, keine Apps).
@@ -166,7 +242,7 @@ impl FxConfig {
                 (k.clone(), json!({ "open": a.open, "chain": chain }))
             })
             .collect();
-        let v = json!({ "remember": self.remember, "enabled": self.enabled, "apps": apps });
+        let v = json!({ "remember": self.remember, "enabled": self.enabled, "folders": self.folders, "apps": apps });
         serde_json::to_vec_pretty(&v).unwrap_or_default()
     }
 
@@ -219,6 +295,26 @@ impl FxConfig {
         }
         slot.state = state;
         true
+    }
+
+    /// Eigenen Plugin-Ordner hinzufügen. `true`, wenn er neu ist.
+    pub fn add_folder(&mut self, path: &str) -> bool {
+        let Some(p) = clean_folder(path) else {
+            return false;
+        };
+        if self.folders.len() >= MAX_FOLDERS || self.folders.contains(&p) {
+            return false;
+        }
+        self.folders.push(p);
+        true
+    }
+
+    /// Eigenen Plugin-Ordner entfernen. `true`, wenn es ihn gab.
+    pub fn remove_folder(&mut self, path: &str) -> bool {
+        let before = self.folders.len();
+        let p = clean_folder(path).unwrap_or_default();
+        self.folders.retain(|f| *f != p);
+        self.folders.len() != before
     }
 
     pub fn set_enabled(&mut self, id: &str, on: bool) -> bool {
@@ -502,6 +598,61 @@ mod tests {
         assert!(!valid_id("aufx:nbeq"));
         assert!(!valid_id("au:a\nb"));
         assert!(!valid_id(&format!("au:{}", "x".repeat(300))));
+    }
+
+    #[test]
+    fn plugin_folders() {
+        assert_eq!(
+            clean_folder("/Users/a/Plugins/").as_deref(),
+            Some("/Users/a/Plugins")
+        );
+        assert_eq!(
+            clean_folder(" /Volumes/Studio ").as_deref(),
+            Some("/Volumes/Studio")
+        );
+        for bad in [
+            "",
+            "/",
+            "relative/path",
+            "~/Music",
+            "/a/../b",
+            "/a/./b",
+            "/a\nb",
+            &format!("/{}", "x".repeat(1100)),
+        ] {
+            assert_eq!(clean_folder(bad), None, "{bad:?}");
+        }
+        let mut c = FxConfig::default();
+        assert!(c.add_folder("/Users/a/Plugins/"));
+        assert!(!c.add_folder("/Users/a/Plugins"), "schon da");
+        assert!(!c.add_folder("Plugins"), "kein ganzer Pfad");
+        assert!(c.add_folder("/Volumes/Studio"));
+        assert_eq!(c.folders, ["/Users/a/Plugins", "/Volumes/Studio"]);
+        assert_eq!(FxConfig::parse(&c.to_json()), c);
+        // Auch ohne „merken“ bleiben die Ordner
+        c.remember = false;
+        assert_eq!(FxConfig::parse(&c.to_json()).folders, c.folders);
+        assert!(c.remove_folder("/Users/a/Plugins/"));
+        assert!(!c.remove_folder("/Users/a/Plugins"));
+        assert_eq!(c.folders, ["/Volumes/Studio"]);
+        for i in 0..MAX_FOLDERS + 3 {
+            c.add_folder(&format!("/f{i}"));
+        }
+        assert_eq!(c.folders.len(), MAX_FOLDERS);
+        // Kaputtes in der Datei fällt weg, doppelte auch
+        let raw = br#"{"folders": ["/a", "/a/", 3, "rel", "/b"]}"#;
+        assert_eq!(FxConfig::parse(raw).folders, ["/a", "/b"]);
+        // Anzeige mit „~“
+        let home = Some("/Users/someone/");
+        assert_eq!(
+            shown_path("/Users/someone/Music/Plugins", home),
+            "~/Music/Plugins"
+        );
+        assert_eq!(shown_path("/Users/someone", home), "~");
+        assert_eq!(shown_path("/Users/someone2/x", home), "/Users/someone2/x");
+        assert_eq!(shown_path("/Volumes/Studio", home), "/Volumes/Studio");
+        assert_eq!(shown_path("/x", Some("/")), "/x");
+        assert_eq!(shown_path("/x", None), "/x");
     }
 
     #[test]

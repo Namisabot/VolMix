@@ -5,12 +5,18 @@ use std::time::Instant;
 
 use volmix_core::fx::{Loaded, PluginInfo, SharedChain, Slot};
 use volmix_core::grouping::{AppMeta, ProcEnv, ProcInfo};
-use volmix_core::mixer::{Backend, TapHandle};
+use volmix_core::mixer::{Backend, PluginScan, TapHandle};
 
 use crate::tap::AppTap;
-use crate::{ca, icon, plugin, procs, system};
+use crate::{ca, clap, icon, plugin, procs, scan, system, vst3};
 
-pub struct CaBackend;
+#[derive(Default)]
+pub struct CaBackend {
+    /// Gefundene Audio Units (die Suche danach ist schnell und läuft direkt)
+    au: Vec<PluginInfo>,
+    /// So oft wurde gesucht
+    scans: u64,
+}
 
 impl ProcEnv for CaBackend {
     fn responsible_pid(&self, pid: i32) -> i32 {
@@ -58,11 +64,33 @@ impl Backend for CaBackend {
     }
 
     fn plugins(&mut self) -> Vec<PluginInfo> {
-        plugin::scan()
+        let mut all = self.au.clone();
+        all.extend(scan::known());
+        all
+    }
+
+    fn scan_plugins(&mut self, folders: &[String]) {
+        self.au = plugin::scan();
+        // Beim Start nicht jedes Mal wieder versuchen, was sich schon nicht öffnen ließ.
+        scan::start(folders, self.scans > 0);
+        self.scans += 1;
+    }
+
+    fn plugin_scan(&self) -> PluginScan {
+        let s = scan::state();
+        PluginScan {
+            version: s.version + self.scans,
+            running: s.running,
+        }
     }
 
     fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String> {
-        plugin::load(slot)
+        match slot.id.split(':').next() {
+            Some("au") => plugin::load(slot),
+            Some("clap") => clap::load(slot),
+            Some("vst3") => vst3::load(slot),
+            _ => Err(format!("{}: unknown plugin format", slot.id)),
+        }
     }
 
     fn now(&self) -> Instant {

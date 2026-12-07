@@ -1,6 +1,6 @@
 [package]
 name = "volmix"
-version = "0.8.0"
+version = "0.8.1"
 description = "Lautstärkemixer pro App für macOS"
 edition = "2021"
 
@@ -9,8 +9,8 @@ tauri-build = "2"
 
 [dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSButton", "NSControl", "NSEvent", "NSGlassEffectView", "NSView", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSWindow", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSError", "NSLocale", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGlassEffectView", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSView", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSError", "NSLocale", "NSString", "NSURL"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 dirs = "7.0.0"
 log = "0.4"

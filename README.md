@@ -75,18 +75,35 @@ external speakers and everything else on the Mac.
 ## Plugins (effects per app)
 
 New in version 0.8.0. Give an app its own effects, for example an equalizer, reverb or
-delay. The effects are **Audio Unit** plugins, the plugin format built into macOS, so
-VolMix itself stays small. macOS already brings a set of its own (such as AUNBandEQ,
-AUMatrixReverb, AUDelay and AUPeakLimiter), and plugins from other makers work too.
+delay. The effects are plugins, so VolMix itself stays small. VolMix uses three plugin
+formats:
+
+- **Audio Units**, the format built into macOS. macOS already brings a set of its own
+  (such as AUNBandEQ, AUMatrixReverb, AUDelay and AUPeakLimiter).
+- **VST3** and **CLAP** (from 0.8.1), two formats many plugin makers offer, often as
+  a free download.
+
+How to use them:
 
 - **Enable plugins:** click **⋯** in the Sound bubble and expand **Plugins**. The list
-  shows every effect plugin on your Mac, sorted by maker. Switch on the ones you want
-  to use; only these are offered in the app bubbles. After installing new plugins,
-  click **Search again** („Neu suchen“). Plugins made only for Intel Macs are not
-  listed.
+  has four groups that you can expand: **Audio Units by Apple** („Audio Units von
+  Apple“), **Audio Units by other makers** („Audio Units anderer Hersteller“), **VST3**
+  and **CLAP**. Each group shows how many of its plugins are on, for example **2 of 14
+  on** („2 von 14 an“), and lists its plugins by maker. Switch on the ones you want to
+  use; only these are offered in the app bubbles. After installing new plugins, click
+  **Search again** („Neu suchen“). Plugins made only for Intel Macs are not listed.
+- **Where VolMix looks for VST3 and CLAP:** in the folders that macOS plugins are
+  normally installed to (`/Library/Audio/Plug-Ins/VST3` and `…/CLAP`, and the same in
+  your home folder). If your plugins are somewhere else, click **Add folder …**
+  („Ordner hinzufügen …“) next to **Folders for VST3 and CLAP** („Ordner für VST3 und
+  CLAP“) and choose the folder; **×** removes it again. The search runs in the
+  background, the list shows **Searching …** („Suche läuft …“) meanwhile. VolMix checks
+  each plugin file in a separate helper, so a broken plugin can't stop VolMix while it
+  searches, and it remembers the result, so the next start is quick.
 - **Add a plugin to an app:** click the small puzzle piece with the "+" to the left of
-  the eye in the app's bubble and pick a plugin. Plugins the app already has are
-  marked **already added** („schon drin“). An app can have up to 8 plugins.
+  the eye in the app's bubble and pick a plugin. A small label shows its format (AU,
+  VST3 or CLAP). Plugins the app already has are marked **already added** („schon
+  drin“). An app can have up to 8 plugins.
 - **Use it:** the app's plugins are listed under its slider as **Plugins · 2**, for
   example. A click on that line collapses or expands the list, and VolMix remembers it.
   Click a plugin's name to open its window; it stays open when VolMix closes. Plugins
@@ -103,8 +120,10 @@ AUMatrixReverb, AUDelay and AUPeakLimiter), and plugins from other makers work t
   back with its settings once it is installed again.
 - If a plugin can't be loaded or doesn't work, its icon turns red and the sound passes
   by unchanged. Plugins without a window of their own get one with a slider for every
-  setting.
-- Support for CLAP and VST3 plugins is planned for a later version.
+  setting. VST3 and CLAP plugins without a window of their own show a short note
+  instead.
+- If you use the same plugin as Audio Unit and as VST3 or CLAP, the formats are
+  separate entries: settings you make in one don't carry over to the other.
 
 ## Changing the look
 
@@ -181,7 +200,9 @@ right device. When you set it back, the routing is removed again.
 
 Saved volumes are kept in `~/Library/Application Support/VolMix/volumes.json`. Next to
 it are hidden apps in `hidden.json`, the output device per app in `outputs.json` (from 0.7.0),
-the plugins per app and their settings in `plugins.json` (from 0.8.0),
+the plugins per app and their settings in `plugins.json` (from 0.8.0; from 0.8.1 also
+your own plugin folders), the result of the plugin search in
+`~/Library/Caches/VolMix/plugin-scan.json` (from 0.8.1, safe to delete),
 the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
 and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).

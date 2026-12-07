@@ -1,13 +1,12 @@
 ## What's new
 
-- **Plugins per app:** give an app its own effects, for example an equalizer, reverb or delay. VolMix uses Audio Unit plugins, the plugin format built into macOS. macOS already brings some (such as AUNBandEQ, AUMatrixReverb and AUDelay), and plugins from other makers work too.
-- **Enable first:** in the **⋯** settings, expand **Plugins**. It lists every effect plugin on your Mac by maker; switch on the ones you want to use. **Search again** („Neu suchen“) finds newly installed plugins.
-- **Add to an app:** click the puzzle piece with the "+" to the left of the eye in an app's bubble and pick a plugin. The app's plugins appear under its slider (**Plugins · N**, collapsible). Click a plugin to open its window, use the power button to turn it off and on, and **×** to remove it.
-- **Order:** the sound runs through the plugins from top to bottom. Hold **⌘** and drag a plugin to change the order.
-- **Remember or not:** **Remember plugins per app** („Plugins pro App merken“) under **Plugins** decides whether VolMix keeps each app's plugins and their settings (default) or only while the app is running.
-- **Settings from the menu bar:** a right-click (or two-finger click) or a double-click on the VolMix icon opens VolMix with the settings already open. **Quit VolMix** („VolMix beenden“) is at the very bottom there; the small menu on right-click is gone.
-- **Fixed:** after an update was installed in the background, an app that VolMix turned down could go silent until VolMix was restarted. VolMix now installs an update only right before it restarts. This works from the next update after 0.8.0 on, so if VolMix updated itself to 0.8.0, please quit and start it once.
-- **Bug report:** **Export bug report** („Fehlerbericht exportieren“) right above **Quit VolMix** saves a text file with what VolMix is doing and its recent log, and shows it in the Finder. Handy to pass on when something doesn't work.
+- **VST3 and CLAP plugins:** besides Audio Units, VolMix now also uses plugins in the VST3 and CLAP formats, which many plugin makers offer, often for free. They work like Audio Units: switch them on in the settings, add them to an app with the puzzle piece, click one to open its window.
+- **Plugins in groups:** in the **⋯** settings under **Plugins**, the list now has four groups you can expand: **Audio Units by Apple** („Audio Units von Apple“), **Audio Units by other makers** („Audio Units anderer Hersteller“), **VST3** and **CLAP**. Each shows how many of its plugins are on. VolMix remembers which groups are open.
+- **Your own plugin folders:** VolMix looks for VST3 and CLAP in the usual macOS folders. If yours are elsewhere, click **Add folder …** („Ordner hinzufügen …“) next to **Folders for VST3 and CLAP** („Ordner für VST3 und CLAP“); **×** removes a folder again.
+- **Search in the background:** the search for VST3 and CLAP runs in the background and doesn't hold up VolMix. Each VST3 and CLAP file is checked in a separate helper, so a broken plugin can't stop VolMix, and the result is remembered for the next start.
+- **Format label:** in an app's bubble and when picking a plugin, a small label shows whether it is an AU, VST3 or CLAP.
+
+If VolMix updated itself from 0.7 or older, please quit it once and start it again: older versions installed updates while still running, which could leave an app silent until the next start.
 
 If your VolMix is still in German, the steps below give the German labels in brackets.
 

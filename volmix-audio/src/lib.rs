@@ -9,8 +9,8 @@
 //!    schreibt das Ergebnis auf das Ausgabegerät.
 //!
 //! Apps auf 100 %, nicht stumm, auf der Systemausgabe und ohne Plugins laufen ohne Tap,
-//! also ohne zusätzliche Latenz. Plugins (Audio Units) laufen im IOProc zwischen Tap
-//! und Lautstärke.
+//! also ohne zusätzliche Latenz. Plugins (Audio Units, VST3, CLAP) laufen im IOProc
+//! zwischen Tap und Lautstärke.
 //!
 //! Die Entscheidungen (welche Apps erscheinen, wann umgeleitet wird, Tonberechnung,
 //! Speichern) trifft `volmix-core`. Dieser Teil verbindet sie mit macOS.
@@ -19,15 +19,21 @@
 
 mod backend;
 mod ca;
+mod check;
+mod clap;
+mod host;
 mod icon;
 pub mod instance;
 mod mixer;
 mod plugin;
 mod procs;
+pub mod scan;
 pub mod system;
 mod tap;
+mod vst3;
 pub mod watch;
 
+pub use check::check_file_plugins;
 pub use mixer::Mixer;
 pub use plugin::{PluginCheck, check_plugins};
 pub use system::{OutputDevice, OutputState};

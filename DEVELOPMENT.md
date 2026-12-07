@@ -8,7 +8,7 @@ install it is in the [README](README.md).
 | Folder | Contents |
 | --- | --- |
 | `volmix-core/` | The logic without any macOS code: which apps appear, when sound is routed, sound math, plugin chains, saving, window placement. Fully tested. |
-| `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons, Audio Unit plugins) |
+| `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons, Audio Unit, VST3 and CLAP plugins) |
 | `src-tauri/` | The menu bar app (Tauri 2) |
 | `ui/` | The interface (HTML/CSS/JavaScript) |
 | `locales/` | All texts of the interface, one file per language (`de.json`, `en.json`) |
@@ -32,18 +32,20 @@ every key the interface or the app uses exists, and that no text is left unused.
 ## Plugins
 
 Plugins are split into a part that does not care about the plugin format and one
-adapter per format, so CLAP and VST3 can be added later without changing the rest.
+adapter per format (Audio Unit, VST3, CLAP).
 
 - `volmix-core/src/fx.rs`: what is chosen and how it is saved (`plugins.json`), and the
   chain that runs in the audio thread. A plugin has an id with its format in front
-  (`au:aufx:nbeq:appl`; later `clap:…`, `vst3:…`). A loaded plugin is an `Effect`
+  (`au:aufx:nbeq:appl`, `vst3:<class id in hex>`, `clap:<plugin id>`). A loaded plugin is an `Effect`
   (sound, called in the audio thread) plus a `Control` (saving its settings, opening
   its window). The audio thread never waits: if the chain is being changed, one buffer
   passes without plugins.
 - `volmix-core/src/mixer.rs`: loads and unloads plugins for running apps, at most two
   per pass, never while the mixer is being created (that runs on the main thread). A
   tap is needed as soon as a plugin is switched on. Settings are saved every 15 seconds
-  and when an app or VolMix quits.
+  and when an app or VolMix quits. The VST3/CLAP search runs in the background: the
+  mixer picks up new results at the start of each pass, and while it runs, plugins
+  that weren't found yet show "Loading" instead of "No longer on this Mac".
 - `volmix-audio/src/plugin.rs`: the Audio Unit adapter. Finds effects with
   `AVAudioUnitComponentManager` (Apple silicon only), loads them with
   `AUAudioUnit`, renders stereo 32-bit float through the `renderBlock` (the input bus
@@ -52,8 +54,34 @@ adapter per format, so CLAP and VST3 can be added later without changing the res
   `fullState` as a binary property list in Base64, and shows the plugin's own view (or
   `AUGenericViewController`) in a window.
 
-A new format needs an adapter like `plugin.rs` that returns `PluginInfo` from a scan
-and `Loaded { effect, control }` for a `Slot`; the backend sends each id to the right
+- `volmix-audio/src/scan.rs`: finds `.vst3` and `.clap` bundles in the standard
+  folders (`/Library/Audio/Plug-Ins/VST3`, `…/CLAP`, the same under `~`), in
+  `CLAP_PATH` and in the user's own folders (saved in `plugins.json`). Each bundle is
+  opened in a child process (`VolMix --volmix-scan <vst3|clap> <bundle>`, at most 4 at
+  a time, 20 seconds each) that prints one JSON line per effect, so a plugin that
+  crashes or hangs while loading can't take VolMix down. Results are cached per bundle
+  in `~/Library/Caches/VolMix/plugin-scan.json` and only checked again when the bundle
+  changes; bundles that failed are only tried again on **Search again**. Because of
+  this child mode, `scan::child_main()` must be the first call in `main()` (also in
+  examples that scan).
+- `volmix-audio/src/host.rs`: what both adapters share: loading a bundle
+  (`CFBundle`, Apple silicon only, kept loaded), running code on the main thread with
+  a time limit, and the editor window.
+- `volmix-audio/src/vst3.rs`: the VST3 adapter (crate `vst3`, bindings without C++).
+  Takes classes of the category "Audio Module Class" that are effects, connects
+  component and controller, passes parameter changes from the window to the audio
+  thread, and saves component and controller state together (`VM3S`, length, both
+  blobs, Base64).
+- `volmix-audio/src/clap.rs`: the CLAP adapter (crate `clap-sys`). Takes plugins with
+  the feature `audio-effect`, implements the host extensions for threads, GUI,
+  latency, state, parameters, audio ports and log, and runs everything that CLAP wants
+  on the main thread there.
+
+Create, activate, window and state calls of VST3 and CLAP run on the main thread; the
+plugins themselves run inside VolMix (only the search uses a separate process).
+
+A new format needs an adapter like these that returns `PluginInfo` from a scan and
+`Loaded { effect, control }` for a `Slot`; the backend sends each id to the right
 adapter by its prefix.
 
 ## Log and bug report
@@ -89,6 +117,12 @@ real apps and audio devices it uses a simulated environment there (feature `test
   at least 90 % of the lines ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
 - **Start test:** every change is built on a Mac. The finished app is started there
   as a trial and may use at most 20 % CPU while idle.
+- **Plugin check:** after the start test, `build.yml` runs
+  `cargo run --release -p volmix-audio --example plugin_check`. It loads every effect
+  plugin on the runner (Audio Units of macOS, and VST3/CLAP in the standard folders),
+  opens its window and sends a test tone through it; VST3 and CLAP plugins are also
+  saved and loaded again with their settings. The result is shown in the summary of the run; it is for
+  information only and doesn't stop the build.
 - **Soak test:** simulates long running times with many random events (apps start
   and quit, sound, sliders, device changes, plugins added, removed, broken or
   uninstalled, errors) and checks all rules after every step.

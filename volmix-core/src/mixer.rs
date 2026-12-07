@@ -72,8 +72,34 @@ pub struct PluginEntry {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PluginList {
     pub remember: bool,
+    /// Sucht VolMix gerade (im Hintergrund) nach Plugins?
+    pub scanning: bool,
     /// Nach Hersteller und Name sortiert
     pub plugins: Vec<PluginEntry>,
+    /// Ordner für VST3 und CLAP: zuerst die Standardordner von macOS, dann die eigenen.
+    pub folders: Vec<PluginFolder>,
+}
+
+/// Ein Ordner, in dem VolMix nach VST3- und CLAP-Plugins sucht.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PluginFolder {
+    /// Die Standardordner von macOS (immer dabei, nicht zu entfernen)
+    pub standard: bool,
+    /// Pfad eines eigenen Ordners (leer bei den Standardordnern)
+    pub path: String,
+    /// Zum Anzeigen: Benutzerordner als „~“
+    pub shown: String,
+    /// Bei den Standardordnern: welche es sind
+    pub paths: Vec<String>,
+}
+
+/// Stand der Plugin-Suche.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct PluginScan {
+    /// Steigt, sobald eine Suche Neues gefunden haben kann.
+    pub version: u64,
+    /// Läuft gerade eine Suche (im Hintergrund)?
+    pub running: bool,
 }
 
 /// Das eigene Ausgabegerät einer App für die Oberfläche.
@@ -130,8 +156,13 @@ pub trait Backend: ProcEnv {
     /// `output_uid` ausgibt. Der Ton läuft durch `chain`; die Umleitung stellt deren
     /// Plugins auf die Abtastrate des Geräts ein ([`SharedChain::set_sample_rate`]).
     fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<Self::Tap, String>;
-    /// Alle Effekt-Plugins auf dem Mac, die VolMix laden kann.
+    /// Die bekannten Effekt-Plugins, die VolMix laden kann (schnell: das Ergebnis der
+    /// letzten Suche).
     fn plugins(&mut self) -> Vec<PluginInfo>;
+    /// Neu suchen, VST3 und CLAP auch in den eigenen Ordnern `folders`. Kehrt sofort
+    /// zurück; was im Hintergrund gefunden wird, meldet [`Backend::plugin_scan`].
+    fn scan_plugins(&mut self, folders: &[String]);
+    fn plugin_scan(&self) -> PluginScan;
     /// Ein Plugin laden, mit seinen gespeicherten Einstellungen (`slot.state`).
     fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String>;
     fn now(&self) -> Instant;
@@ -219,6 +250,8 @@ pub struct Mixer<B: Backend> {
     /// Gefundene Plugins und ihre Kennungen.
     plugins: Vec<PluginInfo>,
     installed: HashSet<String>,
+    /// Stand der Suche, den `plugins` zeigt.
+    scan_seen: u64,
     /// Neu geladene Plugins im aktuellen Durchgang.
     new_loads: usize,
     /// Wann die Plugin-Einstellungen zuletzt gesichert wurden.
@@ -231,7 +264,9 @@ pub struct Mixer<B: Backend> {
 impl<B: Backend> Mixer<B> {
     pub fn new(mut backend: B, store: Store, own_pid: i32, own_bundle: &str) -> Self {
         let states_saved = backend.now();
+        backend.scan_plugins(&store.fx().folders);
         let plugins = backend.plugins();
+        let scan_seen = backend.plugin_scan().version;
         let mut m = Self {
             backend,
             store,
@@ -251,6 +286,7 @@ impl<B: Backend> Mixer<B> {
             fx: HashMap::new(),
             installed: HashSet::new(),
             plugins: Vec::new(),
+            scan_seen,
             new_loads: 0,
             states_saved,
             loads_allowed: false,
@@ -266,6 +302,7 @@ impl<B: Backend> Mixer<B> {
     /// Ausgabegerät anpassen. Etwa einmal pro Sekunde aufrufen.
     pub fn refresh(&mut self) {
         self.store.flush();
+        self.take_scan();
         let own = Own { pid: self.own_pid, bundle_id: &self.own_bundle };
         let procs = self.backend.processes();
         let groups = grouping::group_by_app(&procs, &self.backend, own);
@@ -532,18 +569,40 @@ impl<B: Backend> Mixer<B> {
         self.plugins = plugins;
     }
 
-    /// Die gefundenen Plugins für die Einstellungen. `rescan`: vorher neu suchen (dabei
-    /// werden auch Plugins, die sich nicht laden ließen, wieder versucht).
+    /// Hat die Suche im Hintergrund etwas Neues? Dann die Liste übernehmen.
+    fn take_scan(&mut self) -> bool {
+        let scan = self.backend.plugin_scan();
+        if scan.version == self.scan_seen {
+            return false;
+        }
+        self.scan_seen = scan.version;
+        let found = self.backend.plugins();
+        self.set_plugins(found);
+        info!(
+            "plugin search: {} found{}",
+            self.plugins.len(),
+            if scan.running {
+                ", still searching"
+            } else {
+                ""
+            }
+        );
+        true
+    }
+
+    /// Stand der Plugin-Suche (für die Oberfläche: Liste neu holen, wenn er sich ändert).
+    pub fn plugin_scan(&self) -> PluginScan {
+        PluginScan {
+            version: self.scan_seen,
+            running: self.backend.plugin_scan().running,
+        }
+    }
+
+    /// Die gefundenen Plugins für die Einstellungen. `rescan`: neu suchen (dabei werden
+    /// auch Plugins, die sich nicht laden ließen, wieder versucht).
     pub fn plugins(&mut self, rescan: bool) -> PluginList {
         if rescan {
-            let found = self.backend.plugins();
-            self.set_plugins(found);
-            info!("plugin search: {} found", self.plugins.len());
-            for rt in self.fx.values_mut() {
-                rt.failed.clear();
-            }
-            // Gleich anpassen: Verschwundene entladen, Neue laden.
-            self.refresh();
+            self.rescan();
         }
         let enabled = &self.store.fx().enabled;
         let plugins = self
@@ -551,7 +610,68 @@ impl<B: Backend> Mixer<B> {
             .iter()
             .map(|p| PluginEntry { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), enabled: enabled.contains(&p.id) })
             .collect();
-        PluginList { remember: self.store.fx().remember, plugins }
+        PluginList {
+            remember: self.store.fx().remember,
+            scanning: self.backend.plugin_scan().running,
+            plugins,
+            folders: self.plugin_folders(),
+        }
+    }
+
+    fn rescan(&mut self) {
+        for rt in self.fx.values_mut() {
+            rt.failed.clear();
+        }
+        let folders = self.store.fx().folders.clone();
+        self.backend.scan_plugins(&folders);
+        self.take_scan();
+        // Gleich anpassen: Verschwundene entladen, Neue laden.
+        self.refresh();
+    }
+
+    fn plugin_folders(&self) -> Vec<PluginFolder> {
+        let home = std::env::var("HOME").ok();
+        let standard = PluginFolder {
+            standard: true,
+            path: String::new(),
+            shown: String::new(),
+            paths: crate::fx::STANDARD_FOLDERS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+        };
+        let own = self.store.fx().folders.iter().map(|f| PluginFolder {
+            standard: false,
+            path: f.clone(),
+            shown: crate::fx::shown_path(f, home.as_deref()),
+            paths: Vec::new(),
+        });
+        std::iter::once(standard).chain(own).collect()
+    }
+
+    /// Eigenen Ordner für VST3- und CLAP-Plugins hinzufügen und darin suchen. `false`,
+    /// wenn das nicht geht (kein ganzer Pfad, schon da, zu viele).
+    pub fn add_plugin_folder(&mut self, path: &str) -> bool {
+        if !self.store.update_fx(|c| c.add_folder(path)) {
+            return false;
+        }
+        info!(
+            "plugin folder added ({} own)",
+            self.store.fx().folders.len()
+        );
+        self.rescan();
+        true
+    }
+
+    /// Eigenen Plugin-Ordner entfernen. Plugins, die nur dort lagen, fehlen danach.
+    pub fn remove_plugin_folder(&mut self, path: &str) {
+        if self.store.update_fx(|c| c.remove_folder(path)) {
+            info!(
+                "plugin folder removed ({} own)",
+                self.store.fx().folders.len()
+            );
+            self.rescan();
+        }
     }
 
     /// Plugin in den Einstellungen aktivieren (steht dann beim Puzzleteil zur Wahl).
@@ -751,7 +871,12 @@ impl<B: Backend> Mixer<B> {
     fn fx_info(&self, key: &str, slot: &Slot) -> FxInfo {
         let rt = self.fx.get(key);
         let status = if !self.installed.contains(&slot.id) {
-            FxStatus::Missing
+            // Solange noch gesucht wird, kann es gleich auftauchen.
+            if self.backend.plugin_scan().running {
+                FxStatus::Loading
+            } else {
+                FxStatus::Missing
+            }
         } else if rt.is_some_and(|rt| rt.failed.contains(&slot.id)) {
             FxStatus::Failed
         } else if let Some(l) = rt.and_then(|rt| rt.loaded.iter().find(|l| l.id == slot.id)) {
@@ -914,6 +1039,11 @@ impl<B: Backend> Mixer<B> {
     /// Kennungen der geladenen Plugins einer App, in Ketten-Reihenfolge (für Tests).
     pub fn loaded_plugins(&self, key: &str) -> Vec<&str> {
         self.fx.get(key).map(|rt| rt.loaded.iter().map(|l| l.id.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// Kennt der Mixer das Plugin (aus der letzten Suche)? Für Tests.
+    pub fn knows_plugin(&self, id: &str) -> bool {
+        self.installed.contains(id)
     }
 
     /// Alle geladenen Plugins zusammen (für Tests: darf nicht lecken).
@@ -1297,6 +1427,90 @@ mod tests {
         m.set_volume("a.app", 1.0);
         m.refresh();
         assert!(m.tap("a.app").is_none() && m.silent.is_empty());
+    }
+
+    #[test]
+    fn plugin_search_in_background_and_folders() {
+        let clap = "clap:org.example.wide";
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        b.slow_scan = true;
+        // Gemerkt: ein CLAP-Plugin, das die Suche erst noch finden muss
+        let mut store = Store::open(None);
+        let slot = Slot {
+            id: clap.into(),
+            name: "Wide".into(),
+            maker: "Example".into(),
+            on: true,
+            state: None,
+        };
+        store.update_fx(|c| {
+            c.set_app(
+                "a.app",
+                crate::fx::AppFx {
+                    open: true,
+                    chain: vec![slot],
+                },
+            ) | c.add_folder("/Volumes/Studio/Plugins")
+        });
+        let mut m = Mixer::new(b, store, OWN_PID, OWN_BUNDLE);
+        assert_eq!(
+            m.backend().scans,
+            [vec!["/Volumes/Studio/Plugins".to_string()]],
+            "Suche beim Start, mit eigenem Ordner"
+        );
+        // Solange gesucht wird: „wird geladen“ statt „fehlt“
+        assert!(m.plugin_scan().running && m.plugins(false).scanning);
+        assert_eq!(m.apps()[0].fx[0].status, FxStatus::Loading);
+        assert!(m.loaded_plugins("a.app").is_empty());
+        // Gefunden: beim nächsten Durchgang geladen, die Liste zeigt es
+        let before = m.plugin_scan().version;
+        m.backend_mut().plugins.push(PluginInfo {
+            id: clap.into(),
+            name: "Wide".into(),
+            maker: "Example".into(),
+        });
+        m.backend_mut().finish_scan();
+        m.refresh();
+        assert!(m.plugin_scan().version > before && !m.plugin_scan().running);
+        assert_eq!(m.loaded_plugins("a.app"), [clap]);
+        assert_eq!(m.apps()[0].fx[0].status, FxStatus::Ok);
+        assert!(m.plugins(false).plugins.iter().any(|p| p.id == clap));
+
+        // Ordner: Standard zuerst, dann die eigenen; Hinzufügen und Entfernen sucht neu
+        let list = m.plugins(false);
+        assert!(
+            list.folders[0].standard
+                && list.folders[0].paths.len() == 4
+                && list.folders[0].path.is_empty()
+        );
+        assert_eq!(list.folders[1].path, "/Volumes/Studio/Plugins");
+        assert!(!list.folders[1].standard);
+        m.backend_mut().slow_scan = false;
+        assert!(m.add_plugin_folder("/Users/someone/Music/Plugins/"));
+        assert!(
+            !m.add_plugin_folder("/Users/someone/Music/Plugins"),
+            "schon da"
+        );
+        assert!(!m.add_plugin_folder("Music"), "kein ganzer Pfad");
+        assert_eq!(
+            m.backend().scans.last().unwrap(),
+            &["/Volumes/Studio/Plugins", "/Users/someone/Music/Plugins"]
+        );
+        let scans = m.backend().scans.len();
+        m.remove_plugin_folder("/Volumes/Studio/Plugins");
+        m.remove_plugin_folder("/nicht/da");
+        assert_eq!(m.backend().scans.len(), scans + 1, "nur eine neue Suche");
+        assert_eq!(
+            m.backend().scans.last().unwrap(),
+            &["/Users/someone/Music/Plugins"]
+        );
+        // Weg nach der Suche: fehlt
+        m.backend_mut().plugins.retain(|p| p.id != clap);
+        m.plugins(true);
+        assert_eq!(m.apps()[0].fx[0].status, FxStatus::Missing);
+        assert!(m.loaded_plugins("a.app").is_empty());
     }
 
     #[test]

@@ -74,6 +74,12 @@ pub struct ViewPrefs {
     pub update_open: bool,
     pub plugins_open: bool,
     pub hidden_open: bool,
+    /// Gruppen in „Plugins“ aufgeklappt? Audio Units von Apple, Audio Units anderer
+    /// Hersteller, VST3, CLAP. Standard: alle zu.
+    pub fx_apple_open: bool,
+    pub fx_au_open: bool,
+    pub fx_vst3_open: bool,
+    pub fx_clap_open: bool,
 }
 
 impl Default for ViewPrefs {
@@ -90,6 +96,10 @@ impl Default for ViewPrefs {
             update_open: true,
             plugins_open: false,
             hidden_open: false,
+            fx_apple_open: false,
+            fx_au_open: false,
+            fx_vst3_open: false,
+            fx_clap_open: false,
         }
     }
 }
@@ -165,6 +175,10 @@ impl ViewPrefs {
             update_open: flag("update_open", d.update_open),
             plugins_open: flag("plugins_open", d.plugins_open),
             hidden_open: flag("hidden_open", d.hidden_open),
+            fx_apple_open: flag("fx_apple_open", d.fx_apple_open),
+            fx_au_open: flag("fx_au_open", d.fx_au_open),
+            fx_vst3_open: flag("fx_vst3_open", d.fx_vst3_open),
+            fx_clap_open: flag("fx_clap_open", d.fx_clap_open),
         }
         .sanitized()
     }
@@ -230,6 +244,10 @@ mod tests {
             ViewPrefs { lang: Some(Lang::De), app_open: true, look_open: true, update_open: false, plugins_open: true, hidden_open: true, ..d };
         assert_eq!(p, want);
         assert_eq!(ViewPrefs::parse(br#"{"lang": null, "update_open": "nein"}"#), d);
+        // Plugin-Gruppen
+        let p = ViewPrefs::parse(br#"{"fx_apple_open": true, "fx_au_open": 1, "fx_vst3_open": false, "fx_clap_open": true}"#);
+        assert_eq!(p, ViewPrefs { fx_apple_open: true, fx_clap_open: true, ..d });
+        assert_eq!(ViewPrefs::parse(&p.to_json()), p);
         assert_eq!(ViewPrefs::from_value(&serde_json::json!({"lang": "de"})).lang, Some(Lang::De));
         assert_eq!(ViewPrefs::from_value(&serde_json::json!("de")), d);
     }
@@ -262,6 +280,10 @@ mod tests {
             update_open: false,
             plugins_open: true,
             hidden_open: true,
+            fx_apple_open: true,
+            fx_au_open: false,
+            fx_vst3_open: true,
+            fx_clap_open: true,
         };
         assert_eq!(ViewPrefs::parse(&p.to_json()), p);
         let d = ViewPrefs::default();

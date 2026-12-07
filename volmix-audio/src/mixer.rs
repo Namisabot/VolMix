@@ -24,7 +24,12 @@ impl Mixer {
         let dir = dirs::data_dir().map(|d| d.join("VolMix"));
         let own_pid = std::process::id() as i32;
         let inner = objc2::rc::autoreleasepool(|_| {
-            volmix_core::mixer::Mixer::new(CaBackend, Store::open(dir), own_pid, instance::BUNDLE_ID)
+            volmix_core::mixer::Mixer::new(
+                CaBackend::default(),
+                Store::open(dir),
+                own_pid,
+                instance::BUNDLE_ID,
+            )
         });
         Self { inner }
     }
@@ -87,6 +92,20 @@ impl Mixer {
     /// Gefundene Plugins für die Einstellungen (`rescan`: vorher neu suchen).
     pub fn plugins(&mut self, rescan: bool) -> PluginList {
         objc2::rc::autoreleasepool(|_| self.inner.plugins(rescan))
+    }
+
+    /// Stand der Plugin-Suche (läuft für VST3 und CLAP im Hintergrund).
+    pub fn plugin_scan(&self) -> volmix_core::mixer::PluginScan {
+        self.inner.plugin_scan()
+    }
+
+    /// Eigenen Ordner für VST3- und CLAP-Plugins hinzufügen (`false`: ging nicht).
+    pub fn add_plugin_folder(&mut self, path: &str) -> bool {
+        objc2::rc::autoreleasepool(|_| self.inner.add_plugin_folder(path))
+    }
+
+    pub fn remove_plugin_folder(&mut self, path: &str) {
+        objc2::rc::autoreleasepool(|_| self.inner.remove_plugin_folder(path));
     }
 
     pub fn set_plugin_enabled(&mut self, id: &str, on: bool) {

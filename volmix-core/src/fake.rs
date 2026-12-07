@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::dsp::{self, Route, RAMP_STEP};
 use crate::fx::{self, AppFx, Control, Effect, FxConfig, Health, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
 use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
-use crate::mixer::{Backend, FxStatus, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, Mixer, TapHandle};
+use crate::mixer::{Backend, FxStatus, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, Mixer, PluginScan, TapHandle};
 use crate::setting::{self, Output, Setting, Store};
 use crate::view::{self, ViewPrefs};
 use crate::i18n::{self, Lang};
@@ -163,6 +163,11 @@ pub struct FakeBackend {
     pub fail_all: bool,
     /// Installierte Plugins
     pub plugins: Vec<PluginInfo>,
+    /// Mit welchen eigenen Ordnern gesucht wurde
+    pub scans: Vec<Vec<String>>,
+    /// Suche läuft im Hintergrund weiter, bis [`FakeBackend::finish_scan`]
+    pub slow_scan: bool,
+    scan: PluginScan,
     /// Plugins, die sich nicht laden lassen
     pub broken_plugins: HashSet<String>,
     /// Geladene Plugins, die melden, dass sie nicht funktionieren
@@ -196,7 +201,17 @@ impl FakeBackend {
             devices: Vec::new(),
             failing: HashSet::new(),
             fail_all: false,
-            plugins: PLUGINS.iter().map(|(id, name, maker, _)| PluginInfo { id: id.to_string(), name: name.to_string(), maker: maker.to_string() }).collect(),
+            plugins: PLUGINS
+                .iter()
+                .map(|(id, name, maker, _)| PluginInfo {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    maker: maker.to_string(),
+                })
+                .collect(),
+            scans: Vec::new(),
+            slow_scan: false,
+            scan: PluginScan::default(),
             broken_plugins: HashSet::new(),
             sick_plugins: Arc::new(Mutex::new(HashSet::new())),
             loads: Vec::new(),
@@ -209,6 +224,14 @@ impl FakeBackend {
             elapsed: Duration::ZERO,
             next_object: 1000,
         }
+    }
+
+    /// Eine langsame Suche ist fertig.
+    pub fn finish_scan(&mut self) {
+        self.scan = PluginScan {
+            version: self.scan.version + 1,
+            running: false,
+        };
     }
 
     /// Simulierte Zeit vergeht.
@@ -341,6 +364,19 @@ impl Backend for FakeBackend {
         self.plugins.clone()
     }
 
+    fn scan_plugins(&mut self, folders: &[String]) {
+        self.scans.push(folders.to_vec());
+        if self.slow_scan {
+            self.scan.running = true;
+        } else {
+            self.finish_scan();
+        }
+    }
+
+    fn plugin_scan(&self) -> PluginScan {
+        self.scan
+    }
+
     fn load_plugin(&mut self, slot: &Slot) -> Result<Loaded, String> {
         self.loads.push((slot.id.clone(), slot.state.clone()));
         if self.broken_plugins.contains(&slot.id) || !self.plugins.iter().any(|p| p.id == slot.id) {
@@ -407,13 +443,15 @@ pub enum Op {
     /// Rund um Plugins: merken an/aus, deinstallieren, alle wieder da + neu suchen,
     /// kaputt machen, Einstellungen verstellen, aktivieren
     FxSystem(u8),
+    /// Plugin-Suche: langsam starten, fertig werden, eigenen Ordner hinzufügen/entfernen
+    Scan(u8),
 }
 
 impl Op {
     /// Aus drei beliebigen Bytes (für Zufallstests).
     pub fn decode(tag: u8, a: u8, b: u8) -> Op {
         let on = b & 1 == 1;
-        match tag % 21 {
+        match tag % 22 {
             0 => Op::Launch(a),
             1 => Op::Quit(a),
             2 => Op::StartAudio(a),
@@ -434,7 +472,8 @@ impl Op {
             17 => Op::FxOn(a, b),
             18 => Op::OpenFx(a, b),
             19 => Op::MoveFx(a, b),
-            _ => Op::FxSystem(b),
+            20 => Op::FxSystem(b),
+            _ => Op::Scan(b),
         }
     }
 }
@@ -703,6 +742,47 @@ impl World {
                     return Err(format!("{key}: Fenster von {id} offen, Plugin nicht geladen"));
                 }
             }
+            Op::Scan(b) => {
+                let folder = format!("/Volumes/Plugins {}", b >> 2);
+                match b % 4 {
+                    0 => {
+                        self.mixer.backend_mut().slow_scan = true;
+                        self.mixer.plugins(true);
+                        self.mixer.backend_mut().slow_scan = false;
+                    }
+                    1 => {
+                        self.mixer.backend_mut().finish_scan();
+                        self.mixer.refresh();
+                    }
+                    2 => {
+                        let had = self.mixer.store().fx().folders.len();
+                        let added = self.mixer.add_plugin_folder(&folder);
+                        if added != (self.mixer.store().fx().folders.len() == had + 1) {
+                            return Err(format!(
+                                "Ordner {folder}: hinzugefügt={added}, aber {had} → {}",
+                                self.mixer.store().fx().folders.len()
+                            ));
+                        }
+                    }
+                    _ => {
+                        self.mixer.remove_plugin_folder(&folder);
+                        if self.mixer.store().fx().folders.contains(&folder) {
+                            return Err(format!("Ordner {folder} nicht entfernt"));
+                        }
+                    }
+                }
+                let folders = self.mixer.store().fx().folders.clone();
+                let list = self.mixer.plugins(false);
+                let shown: Vec<&String> = list
+                    .folders
+                    .iter()
+                    .filter(|f| !f.standard)
+                    .map(|f| &f.path)
+                    .collect();
+                if !list.folders[0].standard || shown != folders.iter().collect::<Vec<_>>() {
+                    return Err(format!("Ordnerliste {shown:?} passt nicht zu {folders:?}"));
+                }
+            }
             Op::FxSystem(b) => {
                 let p = Self::plugin_id(b >> 3);
                 match b % 8 {
@@ -791,14 +871,22 @@ impl World {
             }
             let loaded = m.loaded_plugins(&a.key);
             let sick = b.sick_plugins.lock().unwrap().clone();
+            let scanning = b.plugin_scan().running;
             for f in &a.fx {
-                let installed = b.plugins.iter().any(|p| p.id == f.id);
+                // Was der Mixer kennt; bei fertiger Suche genau das, was installiert ist.
+                let installed = m.knows_plugin(&f.id);
+                if !scanning && installed != b.plugins.iter().any(|p| p.id == f.id) {
+                    return Err(format!(
+                        "{}: Suche fertig, aber {} bekannt={installed}",
+                        a.key, f.id
+                    ));
+                }
                 let is_loaded = loaded.contains(&f.id.as_str());
                 let ok = match f.status {
                     FxStatus::Ok => is_loaded && !sick.contains(&f.id),
-                    FxStatus::Missing => !installed,
+                    FxStatus::Missing => !installed && !scanning,
                     FxStatus::Failed => installed && (!is_loaded || sick.contains(&f.id)),
-                    FxStatus::Loading => installed && !is_loaded,
+                    FxStatus::Loading => (installed || scanning) && !is_loaded,
                 };
                 if !ok {
                     return Err(format!("{}: {} als {:?} gemeldet", a.key, f.id, f.status));
@@ -807,8 +895,17 @@ impl World {
         }
         for g in m.groups() {
             // Geladen ist nur, was in der Liste steht und installiert ist, in derselben Reihenfolge.
-            let chain = m.store().fx().app(&g.key).map(|a| a.chain.as_slice()).unwrap_or_default();
-            let wanted: Vec<&str> = chain.iter().map(|s| s.id.as_str()).filter(|id| b.plugins.iter().any(|p| p.id == *id)).collect();
+            let chain = m
+                .store()
+                .fx()
+                .app(&g.key)
+                .map(|a| a.chain.as_slice())
+                .unwrap_or_default();
+            let wanted: Vec<&str> = chain
+                .iter()
+                .map(|s| s.id.as_str())
+                .filter(|id| m.knows_plugin(id))
+                .collect();
             let loaded = m.loaded_plugins(&g.key);
             if !loaded.iter().all(|id| wanted.contains(id)) || !wanted.iter().filter(|id| loaded.contains(id)).eq(loaded.iter()) {
                 return Err(format!("{}: geladen {loaded:?}, gewünscht {wanted:?}", g.key));
@@ -1129,6 +1226,10 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         update_open: r.bool(),
         plugins_open: r.bool(),
         hidden_open: r.bool(),
+        fx_apple_open: r.bool(),
+        fx_au_open: r.bool(),
+        fx_vst3_open: r.bool(),
+        fx_clap_open: r.bool(),
     };
     check_view(wild.sanitized())?;
     let text: String = (0..r.below(9)).map(|_| char::from(b"#0123456789abcdefABCDEFxyz "[r.below(27)])).collect();
@@ -1136,7 +1237,8 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
     let raw = serde_json::json!({
         "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles,
         "lang": lang, "app_open": wild.app_open, "look_open": wild.look_open, "update_open": wild.update_open,
-        "plugins_open": wild.plugins_open, "hidden_open": wild.hidden_open
+        "plugins_open": wild.plugins_open, "hidden_open": wild.hidden_open, "fx_apple_open": wild.fx_apple_open,
+        "fx_au_open": wild.fx_au_open, "fx_vst3_open": wild.fx_vst3_open, "fx_clap_open": wild.fx_clap_open
     });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
@@ -1190,6 +1292,19 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
                 return Err(format!("{key:?}: ungültiges Plugin {s:?}"));
             }
         }
+        let dup = c
+            .folders
+            .iter()
+            .enumerate()
+            .any(|(i, f)| c.folders[..i].contains(f));
+        if dup
+            || c.folders.len() > fx::MAX_FOLDERS
+            || c.folders
+                .iter()
+                .any(|f| fx::clean_folder(f).as_ref() != Some(f))
+        {
+            return Err(format!("ungültige Plugin-Ordner: {:?}", c.folders));
+        }
         let back = FxConfig::parse(&c.to_json());
         if &back != c {
             return Err(format!("plugins.json ändert sich beim Speichern: {c:?} -> {back:?}"));
@@ -1215,7 +1330,27 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         apps.insert(key, serde_json::json!({ "open": r.bool(), "chain": chain }));
     }
     let enabled: Vec<&str> = (0..r.below(5)).map(|_| ids[r.below(ids.len())]).collect();
-    let file = serde_json::json!({ "remember": r.bool(), "enabled": enabled, "apps": apps });
+    let paths = [
+        "/Volumes/Studio",
+        "/Volumes/Studio/",
+        "rel",
+        "",
+        "/",
+        "/a/../b",
+        "/x\u{7}y",
+        "~/Music",
+        " /Users/a/P ",
+    ];
+    let folders: Vec<serde_json::Value> = (0..r.below(6))
+        .map(|_| {
+            if r.below(8) == 0 {
+                serde_json::json!(r.u8())
+            } else {
+                serde_json::json!(paths[r.below(paths.len())])
+            }
+        })
+        .collect();
+    let file = serde_json::json!({ "remember": r.bool(), "enabled": enabled, "folders": folders, "apps": apps });
     let mut c = FxConfig::parse(file.to_string().as_bytes());
     check_fx(&c)?;
     // Ändern über die öffentlichen Wege hält die Regeln ein.

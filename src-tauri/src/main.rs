@@ -30,6 +30,8 @@ struct AppState {
     view: Mutex<view::ViewPrefs>,
     /// Wo das Fenster hingehört und was es zuletzt brauchte
     layout: Mutex<view::Layout>,
+    /// Ist gerade die Ordnerauswahl offen? (Dann bleibt das Fenster stehen.)
+    picking: std::sync::atomic::AtomicBool,
 }
 
 /// Sprache der Oberfläche festlegen: die gewählte oder die des Systems.
@@ -48,6 +50,8 @@ struct Snapshot {
     update: update::UpdateStatus,
     /// Eigene Ausgabegeräte merken (sonst nur, solange die App läuft)
     remember_outputs: bool,
+    /// Stand der Plugin-Suche (die Oberfläche holt die Liste neu, wenn er sich ändert)
+    plugin_scan: volmix_core::mixer::PluginScan,
 }
 
 /// Mixer sperren. Ist zuvor etwas schiefgegangen (Panik), wird trotzdem weitergearbeitet.
@@ -115,6 +119,7 @@ async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Update
         error: m.error(),
         update,
         remember_outputs: m.remember_outputs(),
+        plugin_scan: m.plugin_scan(),
     })
 }
 
@@ -214,6 +219,73 @@ async fn move_plugin(state: State<'_, AppState>, key: String, id: String, to: us
 async fn set_plugins_open(state: State<'_, AppState>, key: String, open: bool) -> Result<(), String> {
     lock(&state.mixer).set_plugins_open(&key, open);
     Ok(())
+}
+
+/// Eigenen Ordner für VST3- und CLAP-Plugins wählen (Ordnerauswahl von macOS) und darin
+/// suchen. `None`: abgebrochen.
+#[tauri::command]
+async fn add_plugin_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<PluginList>, String> {
+    use std::sync::atomic::Ordering;
+    let (tx, rx) = mpsc::channel::<Option<PathBuf>>();
+    state.picking.store(true, Ordering::SeqCst);
+    let asked = app.run_on_main_thread(move || {
+        let _ = tx.send(pick_folder());
+    });
+    let picked = if asked.is_ok() {
+        rx.recv().ok().flatten()
+    } else {
+        None
+    };
+    state.picking.store(false, Ordering::SeqCst);
+    let Some(path) = picked.filter(|p| p.is_dir()) else {
+        return Ok(None);
+    };
+    let mut m = lock(&state.mixer);
+    if !m.add_plugin_folder(&path.to_string_lossy()) {
+        log::info!("plugin folder not added (already there or not usable)");
+    }
+    Ok(Some(m.plugins(false)))
+}
+
+/// Im Haupt-Thread: Ordnerauswahl von macOS zeigen.
+fn pick_folder() -> Option<PathBuf> {
+    use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel};
+    let mtm = objc2::MainThreadMarker::new()?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(true);
+    panel.setCanChooseFiles(false);
+    panel.setAllowsMultipleSelection(false);
+    panel.setCanCreateDirectories(false);
+    panel.setMessage(Some(&objc2_foundation::NSString::from_str(&i18n::text(
+        "plugins.pickFolder",
+        &[],
+    ))));
+    panel.setPrompt(Some(&objc2_foundation::NSString::from_str(&i18n::text(
+        "plugins.pickFolderButton",
+        &[],
+    ))));
+    NSApplication::sharedApplication(mtm).activate();
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    panel
+        .URL()
+        .and_then(|u| u.path())
+        .map(|p| PathBuf::from(p.to_string()))
+}
+
+/// Eigenen Plugin-Ordner wieder entfernen.
+#[tauri::command]
+async fn remove_plugin_folder(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<PluginList, String> {
+    let mut m = lock(&state.mixer);
+    m.remove_plugin_folder(&path);
+    Ok(m.plugins(false))
 }
 
 /// Fenster eines Plugins öffnen. Es bleibt offen, auch wenn VolMix zugeht.
@@ -500,6 +572,11 @@ fn unhighlight(tray: &tauri::tray::TrayIcon) {
 }
 
 fn main() {
+    // Als Such-Prozess für ein Plugin-Bundle gestartet? Dann nur das, ganz ohne Fenster.
+    if let Some(code) = volmix_audio::scan::child_main() {
+        std::process::exit(code);
+    }
+
     // Protokoll zuerst, damit auch der Start darin steht (für den Fehlerbericht).
     journal::init(log_dir().as_deref());
     log::info!(
@@ -565,6 +642,7 @@ fn main() {
             last_shown: Mutex::new(None),
             view: Mutex::new(prefs),
             layout: Mutex::new(view::Layout::default()),
+            picking: std::sync::atomic::AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
@@ -582,6 +660,8 @@ fn main() {
             move_plugin,
             set_plugins_open,
             open_plugin,
+            add_plugin_folder,
+            remove_plugin_folder,
             set_output_volume,
             set_output_muted,
             set_output_device,
@@ -631,6 +711,14 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(false) = event {
+                // Während der Ordnerauswahl bleibt das Fenster offen.
+                if window
+                    .state::<AppState>()
+                    .picking
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return;
+                }
                 let _ = window.hide();
                 *window.state::<AppState>().last_hidden.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
             }
