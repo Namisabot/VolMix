@@ -95,7 +95,9 @@ adapter by its prefix.
 - `volmix-core/src/report.rs` builds the text of **Export bug report**;
   `Mixer::diagnostics` adds the mixer part (only apps VolMix changes, routing and chain
   counters, each plugin's `Health`). No device names or uids, the home folder becomes
-  `~`.
+  `~`. Text a plugin writes itself (CLAP `host_log`) is logged with the target
+  `report::PLUGIN_MESSAGES`: it stays in the log file but not in the report, because a
+  plugin can write anything there (a licence name, for example).
 - A plugin adapter reports problems through `Control::health()`: `broken` turns the
   plugin red in the interface, `detail` goes into the report.
 

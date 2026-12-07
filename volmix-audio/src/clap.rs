@@ -364,7 +364,8 @@ unsafe extern "C" fn host_log(
     let id = unsafe { data(host) }
         .map(|d| d.id.clone())
         .unwrap_or_default();
-    warn!("clap {id} says: {}", text(msg));
+    // Beliebiger Text des Plugins: bleibt im Protokoll, kommt nicht in den Fehlerbericht.
+    warn!(target: volmix_core::report::PLUGIN_MESSAGES, "clap {id} says: {}", text(msg));
 }
 
 unsafe extern "C" fn host_gui_hints(_host: *const clap_host) {}

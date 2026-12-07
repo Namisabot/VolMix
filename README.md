@@ -156,8 +156,10 @@ If something doesn't work, click **Export bug report** („Fehlerbericht exporti
 the **⋯** settings, right above **Quit VolMix**. VolMix saves a text file and shows it in
 the Finder, ready to attach to a message or an issue. It lists the version of VolMix and
 macOS, the settings, the apps VolMix changes (volume, output, plugins and whether they
-work) and the recent log. It contains no device names and no file paths, and nothing is
-sent anywhere by itself.
+work) and the recent log, with the names of these apps and of the plugins you use. Your
+user folder is shown as `~`; other folders, for example your own plugin folders, keep
+their names. Device names and messages that plugins write themselves are left out, and
+nothing is sent anywhere by itself.
 
 ## Language
 
