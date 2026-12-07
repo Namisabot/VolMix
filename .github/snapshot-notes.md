@@ -7,7 +7,7 @@ This version is built, tested and replaced here automatically after every change
 3. Open the **Terminal** app, paste this line and press Return:
 
 ```
-pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - /Applications/VolMix.app && open /Applications/VolMix.app
+pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - --preserve-metadata=entitlements,flags,runtime /Applications/VolMix.app && open /Applications/VolMix.app
 ```
 
 Back to the official version: the same steps with the file from [Latest](https://github.com/Namisabot/VolMix/releases/latest).

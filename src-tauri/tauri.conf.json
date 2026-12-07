@@ -50,7 +50,8 @@
         "Resources/en.lproj": "../locales/macos/en.lproj"
       },
       "signingIdentity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist"
     }
   },
   "plugins": {

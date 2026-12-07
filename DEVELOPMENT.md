@@ -110,6 +110,26 @@ cargo install tauri-cli --version "^2" --locked
 cargo tauri build --bundles app
 ```
 
+## Signature and Hardened Runtime
+
+VolMix is signed ad hoc (`signingIdentity: "-"`, no Apple developer account) with the
+Hardened Runtime switched on (`hardenedRuntime` in `tauri.conf.json`). Among other
+things it keeps other programs from injecting code through `DYLD_…` variables and so
+using VolMix's permission to record system audio. `src-tauri/Entitlements.plist` lists
+the exceptions VolMix needs to work as before:
+
+| Entitlement | Why |
+| --- | --- |
+| `com.apple.security.device.audio-input` | Read audio through Core Audio: the tapped apps arrive as input. Without it only silence arrives. |
+| `com.apple.security.cs.disable-library-validation` | Load plugins from other makers (Audio Unit, VST3, CLAP), in the app and in the search helper. |
+| `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory` | Some plugins create code at run time (a built-in script language, copy protection). Music apps usually allow it. |
+
+Left out on purpose: `com.apple.security.cs.allow-dyld-environment-variables` and
+`com.apple.security.get-task-allow`. `build.yml` checks the flag and every entitlement
+of the built app, also after re-signing it with the Terminal line from the install
+steps (`--preserve-metadata=entitlements,flags,runtime` keeps both). The `plugins` job
+loads the test plugins with the finished app (`--volmix-scan`).
+
 ## Tests
 
 All of the logic lives in `volmix-core` and can be tested without a Mac. Instead of

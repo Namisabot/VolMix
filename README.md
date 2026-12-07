@@ -222,7 +222,7 @@ together with detailed installation steps. In short:
 2. Open the **Terminal** app, paste this line and press Return:
 
    ```
-   pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - /Applications/VolMix.app && open /Applications/VolMix.app
+   pkill -i volmix; xattr -cr /Applications/VolMix.app && codesign --force --deep -s - --preserve-metadata=entitlements,flags,runtime /Applications/VolMix.app && open /Applications/VolMix.app
    ```
 
 VolMix is not registered with Apple, so macOS blocks every new version until you

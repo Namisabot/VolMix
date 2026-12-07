@@ -119,6 +119,40 @@ jobs:
           # wird sie im Job „publish“.
           tauri build --bundles app,dmg --config "$CONFIG"
 
+      # Hardened Runtime mit den Ausnahmen aus src-tauri/Entitlements.plist. Dazu dasselbe
+      # für eine Kopie, die so neu signiert wird wie mit der Terminal-Zeile zum Freigeben
+      # (README, Release-Texte): Sie muss beides behalten.
+      - name: Hardened Runtime prüfen
+        run: |
+          APP="target/release/bundle/macos/VolMix.app"
+          hardened() {
+            local info entitlements e
+            codesign --verify --deep "$1"
+            info=$(codesign -dv "$1" 2>&1)
+            if ! grep -q -E '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "$info"; then
+              echo "::error::$2: keine Hardened Runtime."
+              echo "$info"
+              return 1
+            fi
+            entitlements=$(codesign -d --entitlements - --xml "$1" 2>/dev/null)
+            for e in $(/usr/libexec/PlistBuddy -c Print src-tauri/Entitlements.plist | awk '/=/ { print $1 }'); do
+              if ! grep -q -F "<key>$e</key>" <<< "$entitlements"; then
+                echo "::error::$2: Ausnahme $e fehlt."
+                echo "$entitlements"
+                return 1
+              fi
+            done
+            echo "$2: Hardened Runtime mit $(grep -o '<key>' <<< "$entitlements" | wc -l | tr -d ' ') Ausnahmen"
+          }
+          hardened "$APP" "gebaute App"
+          COPY="$RUNNER_TEMP/resign/VolMix.app"
+          rm -rf "$RUNNER_TEMP/resign"
+          mkdir -p "$RUNNER_TEMP/resign"
+          cp -R "$APP" "$COPY"
+          xattr -cr "$COPY"
+          codesign --force --deep -s - --preserve-metadata=entitlements,flags,runtime "$COPY"
+          hardened "$COPY" "neu signierte Kopie (Terminal-Zeile)"
+
       # Wie „tauri build“ mit Update-Dateien: die App als VolMix.app.tar.gz, darin ein
       # Ordner „VolMix.app“. Ohne Zusatzdaten von macOS (sonst stecken „._“-Dateien in
       # der App). Danach so auspacken, wie die App es beim Update tut (oberste Ebene
@@ -201,8 +235,8 @@ jobs:
           path: out/*.dmg
           retention-days: 7
 
-      - name: An den Job „publish“ übergeben
-        if: ${{ env.SNAPSHOT == 'true' || env.RELEASE == 'true' }}
+      # Für „publish“ (veröffentlichen) und „plugins“ (Plugins mit der fertigen App laden)
+      - name: An die nächsten Jobs übergeben
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: volmix-build
@@ -376,6 +410,33 @@ jobs:
           cp -R target/bundled/*.vst3 ~/Library/Audio/Plug-Ins/VST3/
           cp -R target/bundled/*.clap ~/Library/Audio/Plug-Ins/CLAP/
           ls ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: volmix-build
+          path: ${{ runner.temp }}/volmix-build
+
+      # Die fertige App hat die Hardened Runtime: Lädt sie Plugins anderer Hersteller?
+      # Sie öffnet jedes Bundle so wie bei der Plugin-Suche (--volmix-scan).
+      - name: Test-Plugins mit der fertigen App laden (Hardened Runtime)
+        timeout-minutes: 5
+        run: |
+          APP_DIR="$RUNNER_TEMP/volmix-app"
+          mkdir -p "$APP_DIR"
+          tar -xzf "$RUNNER_TEMP/volmix-build/VolMix.app.tar.gz" -C "$APP_DIR"
+          APP="$APP_DIR/VolMix.app"
+          EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          FAILED=0
+          for b in ~/Library/Audio/Plug-Ins/VST3/*.vst3 ~/Library/Audio/Plug-Ins/CLAP/*.clap; do
+            f=$(tr '[:upper:]' '[:lower:]' <<< "${b##*.}")
+            if out=$("$EXE" --volmix-scan "$f" "$b" 2>&1) && grep -q '"id"' <<< "$out"; then
+              echo "geladen: $(basename "$b"): $out"
+            else
+              echo "::error::$(basename "$b") lässt sich mit der fertigen App nicht laden: $out"
+              FAILED=1
+            fi
+          done
+          exit "$FAILED"
 
       - name: Plugin-Prüfung mit Test-Plugins
         timeout-minutes: 15
