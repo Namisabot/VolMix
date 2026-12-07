@@ -92,8 +92,7 @@ AUMatrixReverb, AUDelay and AUPeakLimiter), and plugins from other makers work t
   without their own window get one with a slider for every setting. The power button
   turns a plugin off (the sound passes by unchanged) and on again, **×** removes it.
 - The sound runs through the plugins from top to bottom, then the app's volume is
-  applied. **To change the order,** hold **⌘** and drag a plugin up or down. With
-  the keyboard: select a plugin and press **⌘↑** or **⌘↓**.
+  applied. **To change the order,** hold **⌘** and drag a plugin up or down.
 - **Remember plugins per app** („Plugins pro App merken“) under **Plugins**, default
   on: VolMix keeps each app's plugins and their settings, also after the app or VolMix
   restarts. When it is off, the plugins only last while the app is running.

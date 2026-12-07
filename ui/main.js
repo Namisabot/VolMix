@@ -1057,7 +1057,7 @@ function paintFx(r) {
   scheduleGlass();
 }
 
-// Reihenfolge ändern: mit gedrückter ⌘-Taste ein Plugin ziehen (oder ⌘↑ / ⌘↓). Die Liste
+// Reihenfolge ändern: mit gedrückter ⌘-Taste ein Plugin ziehen. Die Liste
 // ordnet sich schon beim Ziehen um; erst beim Loslassen geht die neue Stelle an VolMix.
 // Der Ton läuft von oben nach unten durch die Plugins.
 function setupFxMove(r) {
@@ -1109,19 +1109,6 @@ function setupFxMove(r) {
       e.preventDefault();
     }
   }, true);
-  r.fxList.addEventListener("keydown", (e) => {
-    const el = e.target.closest(".fx-item");
-    const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-    if (!el || !e.metaKey || !step) return;
-    e.preventDefault();
-    const ids = [...r.fxList.querySelectorAll(".fx-item")].map((x) => x.dataset.id);
-    const from = ids.indexOf(el.dataset.id);
-    const to = from + step;
-    if (to < 0 || to >= ids.length) return;
-    ids.splice(to, 0, ...ids.splice(from, 1));
-    finishFxMove(r, el.dataset.id, ids);
-    r.fxList.querySelector(`.fx-item[data-id="${CSS.escape(el.dataset.id)}"] .fx-open`)?.focus();
-  });
 }
 // Andere Plugins gleiten an ihre neue Stelle, statt zu springen.
 function slideFx(r, change) {
