@@ -10,16 +10,14 @@ fn main() {
     if let Some(code) = volmix_audio::scan::child_main() {
         std::process::exit(code);
     }
-    // Jedes VST3- und CLAP-Plugin wird in einem eigenen Prozess geprüft.
+    // Jedes Plugin wird in einem eigenen Prozess geprüft.
     if let Some(code) = volmix_audio::check_child_main() {
         std::process::exit(code);
     }
     let maker = std::env::args().nth(1);
-    // VST3 und CLAP zuerst: Verspätete Rückmeldungen der vielen Audio Units sollen
-    // deren Prüfung nicht stören. Danach noch kurz abwarten, was nachkommt.
+    // Jedes Plugin wird in einem eigenen Prozess geprüft (siehe check_child_main).
     let files = volmix_audio::check_file_plugins(maker.as_deref());
     let checks = volmix_audio::check_plugins(maker.as_deref());
-    let late = volmix_audio::settle(2.0);
     let count = |checks: &[volmix_audio::PluginCheck],
                  word: &str,
                  f: fn(&volmix_audio::PluginCheck) -> &str| {
@@ -61,12 +59,6 @@ fn main() {
         errors(&files),
     );
     table(&files);
-    if !late.is_empty() {
-        println!("\n### Nach den Prüfungen\n");
-        for e in &late {
-            println!("- ⚠ {e}");
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]

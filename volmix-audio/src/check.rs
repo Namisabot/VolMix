@@ -1,9 +1,9 @@
 //! Prüfschritt im Mac-Bau für VST3- und CLAP-Plugins: suchen, jedes laden, Fenster
 //! bauen (ohne es zu zeigen), einen Prüfton durchschicken, Einstellungen speichern und
-//! damit neu laden. Jedes Plugin wird in einem eigenen Prozess geprüft, damit eines,
-//! das abstürzt, die Prüfung der anderen nicht beendet.
+//! damit neu laden. Jedes Plugin (auch jede Audio Unit) wird in einem eigenen Prozess
+//! geprüft, damit eines, das abstürzt, die Prüfung der anderen nicht beendet.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
 use volmix_core::fx::{Effect, MAX_FRAMES, PluginInfo, Slot};
 
 use crate::plugin::PluginCheck;
-use crate::{clap, scan, vst3};
+use crate::{clap, plugin, scan, vst3};
 
 /// Startet das Prüfprogramm noch einmal, um ein einzelnes Plugin zu prüfen.
 pub const CHECK_ARG: &str = "--volmix-check";
@@ -26,12 +26,20 @@ pub fn check_file_plugins(maker: Option<&str>) -> Vec<PluginCheck> {
     let mtm = MainThreadMarker::new().expect("nur im Haupt-Thread");
     let _ = NSApplication::sharedApplication(mtm);
     wait_for_scan(true);
-    scan::known()
+    let list = scan::known()
         .into_iter()
         .filter(|p| maker.is_none_or(|m| p.maker == m))
+        .collect();
+    check_isolated(list)
+}
+
+/// Jedes Plugin der Liste in einem eigenen Prozess prüfen.
+pub(crate) fn check_isolated(list: Vec<PluginInfo>) -> Vec<PluginCheck> {
+    list.iter()
         .map(|p| {
+            // Fortschritt, damit man sieht, bei welchem Plugin es hängt oder abstürzt.
             eprintln!("prüfe {} ({})", p.name, p.id);
-            check_in_child(&p)
+            check_in_child(p)
         })
         .collect()
 }
@@ -61,18 +69,29 @@ pub fn check_child_main() -> Option<i32> {
         return Some(2);
     };
     let _ = NSApplication::sharedApplication(mtm);
-    // Die Suche hat der Hauptprozess schon gemacht; hier kommt alles aus dem Cache.
-    wait_for_scan(false);
-    let Some(p) = scan::known().into_iter().find(|p| p.id == id) else {
-        eprintln!("plugin {id} not found");
-        return Some(3);
+    let c = if id.starts_with("au:") {
+        let Some(p) = plugin::scan().into_iter().find(|p| p.id == id) else {
+            eprintln!("plugin {id} not found");
+            return Some(3);
+        };
+        autoreleasepool(|_| plugin::check_one(&p, mtm))
+    } else {
+        // Die Suche hat der Hauptprozess schon gemacht; hier kommt alles aus dem Cache.
+        wait_for_scan(false);
+        let Some(p) = scan::known().into_iter().find(|p| p.id == id) else {
+            eprintln!("plugin {id} not found");
+            return Some(3);
+        };
+        autoreleasepool(|_| check_one(&p, mtm))
     };
-    let c = autoreleasepool(|_| check_one(&p, mtm));
     println!(
         "{}",
         serde_json::json!({ "window": c.window, "sound": c.sound })
     );
-    Some(0)
+    let _ = std::io::stdout().flush();
+    // Sofort beenden: Was Plugins beim Aufräumen noch tun, soll das Ergebnis nicht
+    // mehr verderben (manche stürzen dabei ab).
+    unsafe { libc::_exit(0) }
 }
 
 /// Ein Plugin in einem eigenen Prozess prüfen. Stürzt es ab oder hängt es, steht das
@@ -169,19 +188,6 @@ fn pump(seconds: f64) -> Option<String> {
     }));
     r.err()
         .map(|e| format!("Objective-C exception on the main thread: {e:?}"))
-}
-
-/// Im Haupt-Thread: noch `seconds` lang abarbeiten, was die Prüfungen angestoßen haben
-/// (verspätete Rückmeldungen von Plugins), und Ausnahmen dabei sammeln.
-pub fn settle(seconds: f64) -> Vec<String> {
-    let end = Instant::now() + Duration::from_secs_f64(seconds);
-    let mut found = Vec::new();
-    while Instant::now() < end && found.len() < 10 {
-        if let Some(e) = pump(0.05) {
-            found.push(e);
-        }
-    }
-    found
 }
 
 fn check_one(p: &PluginInfo, mtm: MainThreadMarker) -> PluginCheck {

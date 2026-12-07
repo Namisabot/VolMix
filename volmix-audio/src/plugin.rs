@@ -669,15 +669,10 @@ pub struct PluginCheck {
 pub fn check_plugins(maker: Option<&str>) -> Vec<PluginCheck> {
     let mtm = MainThreadMarker::new().expect("nur im Haupt-Thread");
     let _ = NSApplication::sharedApplication(mtm);
-    scan()
-        .into_iter()
-        .filter(|p| maker.is_none_or(|m| p.maker == m))
-        .map(|p| {
-            // Fortschritt, damit man sieht, bei welchem Plugin es hängt oder abstürzt.
-            eprintln!("prüfe {} ({})", p.name, p.id);
-            autoreleasepool(|_| check_one(&p, mtm))
-        })
-        .collect()
+    let list: Vec<PluginInfo> = scan().into_iter().filter(|p| maker.is_none_or(|m| p.maker == m)).collect();
+    // Jedes in einem eigenen Prozess (siehe check.rs), damit ein Absturz beim Abbauen
+    // eines Plugins die Prüfung der anderen nicht beendet.
+    crate::check::check_isolated(list)
 }
 
 /// Wartet auf ein Ergebnis und lässt dabei den Haupt-Thread weiterlaufen (macOS liefert
@@ -696,7 +691,7 @@ fn pump<T>(rx: &mpsc::Receiver<T>, timeout: Duration) -> Option<T> {
     }
 }
 
-fn check_one(p: &PluginInfo, mtm: MainThreadMarker) -> PluginCheck {
+pub(crate) fn check_one(p: &PluginInfo, mtm: MainThreadMarker) -> PluginCheck {
     let mut c = PluginCheck { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), window: "-".into(), sound: "-".into() };
     let Some(desc) = parse_id(&p.id) else {
         c.window = "bad id".into();

@@ -124,7 +124,9 @@ real apps and audio devices it uses a simulated environment there (feature `test
   `cargo run --release -p volmix-audio --example plugin_check`. It loads every effect
   plugin on the runner (Audio Units of macOS, and VST3/CLAP in the standard folders),
   opens its window and sends a test tone through it; VST3 and CLAP plugins are also
-  saved and loaded again with their settings. Because the runner has no VST3 or CLAP
+  saved and loaded again with their settings. Every plugin is checked in its own
+  process (`plugin_check --volmix-check <id>`), so one that crashes or hangs only
+  marks its own row. Because the runner has no VST3 or CLAP
   plugins, a second job (`plugins`, after the build, only for pushes and pull
   requests) builds two example plugins of [NIH-plug](https://github.com/robbert-vdh/nih-plug)
   (`gain` without and `gain_gui_egui` with a window, pinned to one commit) as VST3 and
