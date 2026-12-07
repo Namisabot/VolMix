@@ -234,3 +234,50 @@ jobs:
               --notes-file .github/release-notes.md \
               --latest
           fi
+
+  # Plugin-Prüfung mit Test-Plugins (Nami-Entscheidung 07.12.): Auf dem Mac von GitHub
+  # gibt es keine VST3- und CLAP-Plugins. Dieser Job baut darum zwei freie
+  # Beispiel-Plugins aus NIH-plug (Gain ohne und mit Fenster) als VST3 und CLAP, legt
+  # sie in die Standardordner und prüft damit Suche, Fenster, Ton und Speichern.
+  # Getrennt vom Bau: ohne Umgebung „release“ (also ohne Signierschlüssel) und nur mit
+  # Leserechten, weil hier fremder Code gebaut wird. NIH-plug ist auf einen festen
+  # Commit gepinnt. Nur zur Information: hält nichts auf.
+  plugins:
+    needs: build
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      NIH_PLUG_COMMIT: de421011f41a6d10fc8c7a6084e4f4dee0143683
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test-Plugins bauen (NIH-plug, VST3 und CLAP)
+        timeout-minutes: 25
+        run: |
+          NIH="$RUNNER_TEMP/nih-plug"
+          git init -q "$NIH"
+          git -C "$NIH" fetch -q --depth 1 https://github.com/robbert-vdh/nih-plug "$NIH_PLUG_COMMIT"
+          git -C "$NIH" checkout -q FETCH_HEAD
+          cd "$NIH"
+          cargo xtask bundle gain --release
+          cargo xtask bundle gain_gui_egui --release
+          mkdir -p ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
+          cp -R target/bundled/*.vst3 ~/Library/Audio/Plug-Ins/VST3/
+          cp -R target/bundled/*.clap ~/Library/Audio/Plug-Ins/CLAP/
+          ls ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
+
+      - name: Plugin-Prüfung mit Test-Plugins
+        timeout-minutes: 15
+        run: |
+          echo "Test-Plugins aus NIH-plug ${NIH_PLUG_COMMIT:0:7}" > plugin-check.md
+          cargo run --release -p volmix-audio --example plugin_check >> plugin-check.md
+          cat plugin-check.md
+          cat plugin-check.md >> "$GITHUB_STEP_SUMMARY"

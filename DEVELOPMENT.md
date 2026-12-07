@@ -121,7 +121,13 @@ real apps and audio devices it uses a simulated environment there (feature `test
   `cargo run --release -p volmix-audio --example plugin_check`. It loads every effect
   plugin on the runner (Audio Units of macOS, and VST3/CLAP in the standard folders),
   opens its window and sends a test tone through it; VST3 and CLAP plugins are also
-  saved and loaded again with their settings. The result is shown in the summary of the run; it is for
+  saved and loaded again with their settings. Because the runner has no VST3 or CLAP
+  plugins, a second job (`plugins`, after the build, only for pushes and pull
+  requests) builds two example plugins of [NIH-plug](https://github.com/robbert-vdh/nih-plug)
+  (`gain` without and `gain_gui_egui` with a window, pinned to one commit) as VST3 and
+  CLAP, copies them to the standard folders and runs the same check. It runs without
+  the `release` environment and with read-only rights, because it builds code from
+  outside. The result is shown in the summary of the run; it is for
   information only and doesn't stop the build.
 - **Soak test:** simulates long running times with many random events (apps start
   and quit, sound, sliders, device changes, plugins added, removed, broken or
