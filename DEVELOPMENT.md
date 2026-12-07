@@ -156,7 +156,7 @@ The soak test prints a `SOAK_SEED` at the start. With the same number
 | `tests.yml` | every change on `main`, every pull request | Unit tests with coverage (at least 90 %), results to Codecov |
 | `build.yml` | every change on `main`, every pull request, by button, tag `v…` | Build on a Mac, test the logic, start test. Then, depending on the trigger, publish a test version or a release (see below). |
 | `long-tests.yml` | Mondays 00:30 UTC and by button | Fuzzing (10 minutes per target by default) and soak test (20 minutes by default). Test cases that were found are kept and reused next time. |
-| `codeql.yml` | every change on `main`, every pull request, Mondays | Security checks for Rust, JavaScript and the workflows themselves |
+| `codeql.yml` | every change on `main`, every pull request, Mondays | Security checks for Rust (on an Intel Mac, which GitHub has more of), JavaScript and the workflows themselves |
 
 Every Monday Dependabot suggests grouped updates for the Rust crates (also in
 `fuzz/`) and for the workflows. New versions are only suggested after 7 days.

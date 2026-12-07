@@ -35,9 +35,11 @@ jobs:
             runner: ubuntu-latest
           - language: javascript-typescript
             runner: ubuntu-latest
-          # Die Anbindung an Core Audio gibt es nur unter macOS.
+          # Die Anbindung an Core Audio gibt es nur unter macOS. Intel-Mac, weil die
+          # Apple-Silicon-Macs bei GitHub oft knapp sind (der Lauf wird dann nach 15
+          # Minuten Warten abgebrochen); geprüft wird derselbe macOS-Code.
           - language: rust
-            runner: macos-26
+            runner: macos-26-intel
     steps:
       - uses: actions/checkout@v7
 
