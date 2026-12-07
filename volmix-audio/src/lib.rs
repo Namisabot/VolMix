@@ -33,7 +33,7 @@ mod tap;
 mod vst3;
 pub mod watch;
 
-pub use check::check_file_plugins;
+pub use check::{check_file_plugins, settle};
 pub use mixer::Mixer;
 pub use plugin::{PluginCheck, check_plugins};
 pub use system::{OutputDevice, OutputState};

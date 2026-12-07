@@ -20,8 +20,9 @@ pub fn check_file_plugins(maker: Option<&str>) -> Vec<PluginCheck> {
     scan::start(&[], true);
     let end = Instant::now() + Duration::from_secs(600);
     while scan::state().running && Instant::now() < end {
-        let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
-        NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &until);
+        if let Some(e) = pump(0.05) {
+            eprintln!("⚠ {e}");
+        }
     }
     scan::known()
         .into_iter()
@@ -31,6 +32,30 @@ pub fn check_file_plugins(maker: Option<&str>) -> Vec<PluginCheck> {
             autoreleasepool(|_| check_one(&p, mtm))
         })
         .collect()
+}
+
+/// Den Haupt-Thread `seconds` lang arbeiten lassen. Wirft dabei etwas eine
+/// Objective-C-Ausnahme (die Rust nicht abfangen kann), kommt sie als Text zurück.
+fn pump(seconds: f64) -> Option<String> {
+    let until = NSDate::dateWithTimeIntervalSinceNow(seconds);
+    let r = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+        NSRunLoop::currentRunLoop().runMode_beforeDate(NSDefaultRunLoopMode, &until);
+    }));
+    r.err()
+        .map(|e| format!("Objective-C exception on the main thread: {e:?}"))
+}
+
+/// Im Haupt-Thread: noch `seconds` lang abarbeiten, was die Prüfungen angestoßen haben
+/// (verspätete Rückmeldungen von Plugins), und Ausnahmen dabei sammeln.
+pub fn settle(seconds: f64) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs_f64(seconds);
+    let mut found = Vec::new();
+    while Instant::now() < end && found.len() < 10 {
+        if let Some(e) = pump(0.05) {
+            found.push(e);
+        }
+    }
+    found
 }
 
 fn check_one(p: &PluginInfo, mtm: MainThreadMarker) -> PluginCheck {

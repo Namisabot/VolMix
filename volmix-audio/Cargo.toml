@@ -10,7 +10,7 @@ dirs = "7.0.0"
 dispatch2 = "0.3"
 libc = "0.2.191"
 log = "0.4"
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "objc2-core-foundation", "libc", "NSWorkspace", "NSApplication", "NSResponder", "NSView", "NSViewController", "NSWindow"] }
 objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AUAudioUnit", "AUAudioUnitImplementation", "AudioComponent", "AUComponent", "AudioUnitProperties", "AUParameters", "block2", "objc2-core-audio-types"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioUnitComponent", "AVAudioFormat", "AVAudioTypes", "objc2-audio-toolbox"] }
