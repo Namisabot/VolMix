@@ -1043,6 +1043,8 @@ function paintPluginCount() {
   const active = plugins.plugins.filter((p) => p.enabled).length;
   const count = found ? t("plugins.count", { found, active }) : "";
   pluginCount.textContent = plugins.scanning ? (count ? count + " · " : "") + t("plugins.scanning") : count;
+  // Während die Suche läuft, nicht noch einmal starten
+  rescanBtn.disabled = !!plugins.scanning;
 }
 // Die Suche nach VST3 und CLAP läuft im Hintergrund: Ändert sich ihr Stand, die Liste
 // neu holen (nur, wenn sie schon einmal geholt wurde).
@@ -1062,7 +1064,7 @@ rememberFxBtn.addEventListener("click", async () => {
 rescanBtn.addEventListener("click", async () => {
   rescanBtn.disabled = true;
   await loadPlugins(true);
-  rescanBtn.disabled = false;
+  rescanBtn.disabled = !!(plugins && plugins.scanning);
   refresh();
 });
 

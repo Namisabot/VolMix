@@ -61,6 +61,9 @@ jobs:
       - name: Logik testen (volmix-core)
         run: cargo test -p volmix-core --features testing
 
+      - name: Mac-Teile testen (volmix-audio, ohne Ton und Plugins)
+        run: cargo test -p volmix-audio --lib
+
       - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
         run: npm install --global @tauri-apps/cli@^2
 

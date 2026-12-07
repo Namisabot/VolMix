@@ -115,6 +115,9 @@ real apps and audio devices it uses a simulated environment there (feature `test
 
 - **Unit tests** check every rule on its own. They run on every change and must cover
   at least 90 % of the lines ([Codecov](https://codecov.io/gh/Namisabot/VolMix)).
+  The macOS side has a few unit tests of its own (plugin ids, plugin search, VST3
+  settings format); they only run on a Mac (`cargo test -p volmix-audio --lib`), in
+  `build.yml`.
 - **Start test:** every change is built on a Mac. The finished app is started there
   as a trial and may use at most 20 % CPU while idle.
 - **Plugin check:** after the start test, `build.yml` runs

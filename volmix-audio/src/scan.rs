@@ -155,7 +155,15 @@ pub fn search_dirs(own: &[String]) -> Vec<(PathBuf, Vec<Format>)> {
 }
 
 /// Plugin-Bundles in einem Ordner (auch in Unterordnern, aber nicht in Bundles hinein).
-fn bundles_in(dir: &Path, formats: &[Format], depth: usize, out: &mut Vec<(PathBuf, Format)>) {
+/// `not_mac` zählt Dateien mit der Endung eines Plugins, die keine Bundles sind (etwa
+/// ein VST3 für Windows, das nur eine einzelne Datei ist).
+fn bundles_in(
+    dir: &Path,
+    formats: &[Format],
+    depth: usize,
+    out: &mut Vec<(PathBuf, Format)>,
+    not_mac: &mut usize,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -169,13 +177,19 @@ fn bundles_in(dir: &Path, formats: &[Format], depth: usize, out: &mut Vec<(PathB
             .file_name()
             .and_then(|n| n.to_str())
             .is_none_or(|n| n.starts_with('.'));
-        if hidden || !path.is_dir() {
+        if hidden {
+            continue;
+        }
+        if !path.is_dir() {
+            if Format::of(&path).is_some_and(|f| formats.contains(&f)) {
+                *not_mac += 1;
+            }
             continue;
         }
         match Format::of(&path) {
             Some(f) if formats.contains(&f) => out.push((path, f)),
             Some(_) => {}
-            None if depth < MAX_DEPTH => bundles_in(&path, formats, depth + 1, out),
+            None if depth < MAX_DEPTH => bundles_in(&path, formats, depth + 1, out, not_mac),
             None => {}
         }
     }
@@ -267,9 +281,12 @@ fn run(own: &[PathBuf], retry: bool) -> usize {
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let mut bundles = Vec::new();
+    let (mut bundles, mut not_mac) = (Vec::new(), 0);
     for (dir, formats) in search_dirs(&own) {
-        bundles_in(&dir, &formats, 0, &mut bundles);
+        bundles_in(&dir, &formats, 0, &mut bundles, &mut not_mac);
+    }
+    if not_mac > 0 {
+        info!("plugin search: skipped {not_mac} files that are not Mac plugins (for example VST3 for Windows)");
     }
     let mut seen = HashSet::new();
     bundles.retain(|(b, _)| seen.insert(b.clone()));
@@ -509,8 +526,10 @@ mod tests {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("file.clap"), b"").unwrap();
-        let mut out = Vec::new();
-        bundles_in(&root, &[Format::Vst3, Format::Clap], 0, &mut out);
+        std::fs::write(root.join("Sub/Windows.vst3"), b"MZ").unwrap();
+        let (mut out, mut not_mac) = (Vec::new(), 0);
+        bundles_in(&root, &[Format::Vst3, Format::Clap], 0, &mut out, &mut not_mac);
+        assert_eq!(not_mac, 2);
         let names: Vec<String> = out
             .iter()
             .map(|(p, _)| {
@@ -524,9 +543,9 @@ mod tests {
             names,
             ["A.vst3", "D.clap", "Sub/B.clap", "Sub/Deeper/C.VST3"]
         );
-        let mut only = Vec::new();
-        bundles_in(&root, &[Format::Clap], 0, &mut only);
-        assert_eq!(only.len(), 2);
+        let (mut only, mut not_mac) = (Vec::new(), 0);
+        bundles_in(&root, &[Format::Clap], 0, &mut only, &mut not_mac);
+        assert_eq!((only.len(), not_mac), (2, 1));
         assert!(modified(&root.join("A.vst3")) > 0);
         let _ = std::fs::remove_dir_all(&root);
     }
