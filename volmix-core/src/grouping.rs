@@ -55,7 +55,7 @@ pub fn is_ignored(bundle_id: &str) -> bool {
 }
 
 /// Apple-Apps mit Dock-Symbol, die trotzdem unter „System“ stehen (Wunsch von Nutzerseite).
-pub const SYSTEM_APPS: &[&str] = &["com.apple.finder", "com.apple.ActivityMonitor"];
+pub const SYSTEM_APPS: &[&str] = &["com.apple.finder", "com.apple.ActivityMonitor", "com.apple.systempreferences"];
 
 fn is_system_app(bundle_id: &str) -> bool {
     SYSTEM_APPS.contains(&bundle_id)
@@ -241,18 +241,28 @@ mod tests {
     }
 
     #[test]
-    fn finder_and_activity_monitor_count_as_system() {
+    fn finder_activity_monitor_and_system_settings_count_as_system() {
         let mut env = Env::default();
         env.meta.insert(5, app("com.apple.finder", true));
         env.meta.insert(6, app("com.apple.ActivityMonitor", true));
+        env.meta.insert(9, app("com.apple.systempreferences", true));
         env.responsible.insert(7, 5); // Quick-Look-Vorschau im Finder
-        let groups = group_by_app(&[proc(1, 7, "com.apple.quicklook", true), proc(2, 6, "", false)], &env, OWN);
+        let groups = group_by_app(
+            &[proc(1, 7, "com.apple.quicklook", true), proc(2, 6, "", false), proc(3, 9, "com.apple.systempreferences", false)],
+            &env,
+            OWN,
+        );
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].key, SYSTEM_KEY);
-        assert_eq!(groups[0].objects, vec![1, 2]);
+        assert_eq!(groups[0].objects, vec![1, 2, 3]);
 
         let regular = regular_keys(
-            &[(Some("com.apple.finder".into()), 5), (Some("com.apple.ActivityMonitor".into()), 6), (Some("x.y".into()), 8)],
+            &[
+                (Some("com.apple.finder".into()), 5),
+                (Some("com.apple.ActivityMonitor".into()), 6),
+                (Some("com.apple.systempreferences".into()), 9),
+                (Some("x.y".into()), 8),
+            ],
             OWN,
         );
         assert_eq!(regular, vec![(SYSTEM_KEY.to_string(), 5), ("x.y".to_string(), 8)]);

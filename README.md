@@ -10,8 +10,8 @@ style of macOS Tahoe:
 
 - **Sound:** overall volume, mute button and the choice of output device
   (for example speakers, headphones or a display)
-- **System:** system sounds, alerts, Finder, Activity Monitor and other macOS
-  services in one entry
+- **System:** system sounds, alerts, Finder, Activity Monitor, System Settings and
+  other macOS services in one entry
 - **Apps:** every open app with its own slider, mute button and, if you like, its
   own output device and effects (plugins), even before it plays any sound. Apps that are playing sound are listed first when you open VolMix.
   The small arrow at the bottom of the Sound bubble shows and hides the list.
