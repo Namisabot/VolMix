@@ -19,8 +19,9 @@ style of macOS Tahoe:
 Settings are saved per app and applied automatically as soon as the app plays sound,
 also after a restart. The **⋯** button in the Sound bubble opens the settings. Under
 **App settings** („App-Einstellungen“) you choose, among other things, whether VolMix
-starts when you log in (default: on). At the very bottom you quit VolMix (also possible
-with a right-click on the icon).
+starts when you log in (default: on). At the very bottom you quit VolMix. A right-click
+(or two-finger click) or a double-click on the menu bar icon opens VolMix with the
+settings already open.
 
 Only one VolMix runs at a time: on start, an older copy that is still running is
 closed. If the app file disappears (for example an ejected disk image), VolMix quits

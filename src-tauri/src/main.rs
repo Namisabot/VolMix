@@ -13,7 +13,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{ActivationPolicy, AppHandle, Manager, State, WebviewWindow, WindowEvent};
 use volmix_audio::{AppInfo, HiddenApp, Mixer, OutputState, PluginList};
@@ -25,21 +24,17 @@ struct AppState {
     /// Wann das Fenster zuletzt durch Fokusverlust versteckt wurde. Verhindert,
     /// dass ein Klick aufs Menüleisten-Symbol es sofort wieder öffnet.
     last_hidden: Mutex<Instant>,
+    /// Wann ein Klick aufs Symbol das Fenster zuletzt geöffnet hat (für den Doppelklick)
+    last_shown: Mutex<Option<Instant>>,
     /// Größe, Abstand, App-Liste ein- oder ausgeklappt
     view: Mutex<view::ViewPrefs>,
     /// Wo das Fenster hingehört und was es zuletzt brauchte
     layout: Mutex<view::Layout>,
 }
 
-/// „VolMix beenden“ im Menü am Menüleisten-Symbol (wechselt mit der Sprache)
-struct QuitItem(MenuItem<tauri::Wry>);
-
 /// Sprache der Oberfläche festlegen: die gewählte oder die des Systems.
-fn apply_language(app: &AppHandle, choice: Option<Lang>) {
+fn apply_language(choice: Option<Lang>) {
     i18n::set_current(Lang::pick(choice, &view::system_languages()));
-    if let Some(item) = app.try_state::<QuitItem>() {
-        let _ = item.0.set_text(i18n::text("settings.quit", &[]));
-    }
 }
 
 #[derive(Serialize)]
@@ -295,7 +290,6 @@ async fn load_view(window: WebviewWindow, state: State<'_, AppState>) -> Result<
 /// `height` und `side` wie bei `fit_window`, damit das Fenster bei neuer Größe gleich passt.
 #[tauri::command]
 async fn set_view(
-    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, AppState>,
     prefs: Value,
@@ -305,7 +299,7 @@ async fn set_view(
     let prefs = view::ViewPrefs::from_value(&prefs);
     let old = std::mem::replace(&mut *lock_view(&state), prefs);
     if prefs.lang != old.lang {
-        apply_language(&app, prefs.lang);
+        apply_language(prefs.lang);
     }
     if prefs.scale != old.scale {
         // Erst das Fenster anpassen, dann zoomen: so springt der Inhalt nicht.
@@ -444,26 +438,65 @@ async fn open_login_settings() -> Result<(), String> {
     Ok(())
 }
 
-fn toggle_window(app: &AppHandle, icon_rect: tauri::Rect) {
+/// Klick aufs Menüleisten-Symbol. Links: Fenster auf oder zu. Rechts, oder der zweite
+/// Klick eines Doppelklicks: Fenster auf (bleibt auf) und Einstellungen zeigen.
+fn tray_click(app: &AppHandle, icon_rect: tauri::Rect, right: bool) {
     let Some(w) = app.get_webview_window("main") else { return };
-    if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
-        return;
-    }
     let state = app.state::<AppState>();
-    if state.last_hidden.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < Duration::from_millis(250) {
-        return;
+    let opened = state.last_shown.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let double = !right && opened.is_some_and(|t| t.elapsed() < double_click_interval());
+    let settings = right || double;
+    if !settings {
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+            return;
+        }
+        // Der Klick hat das Fenster gerade erst durch Fokusverlust geschlossen.
+        if state.last_hidden.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < Duration::from_millis(250) {
+            return;
+        }
     }
-    // Fenster mittig unter dem Menüleisten-Symbol platzieren, ganz auf dem Bildschirm.
-    let layout = {
-        let mut layout = lock_layout(&state);
-        layout.anchor = Some(view::anchor(&w, icon_rect));
-        *layout
-    };
-    let prefs = *lock_view(&state);
-    view::fit(&w, &prefs, &layout);
-    let _ = w.show();
+    if !w.is_visible().unwrap_or(false) {
+        // Fenster mittig unter dem Menüleisten-Symbol platzieren, ganz auf dem Bildschirm.
+        let layout = {
+            let mut layout = lock_layout(&state);
+            layout.anchor = Some(view::anchor(&w, icon_rect));
+            *layout
+        };
+        let prefs = *lock_view(&state);
+        view::fit(&w, &prefs, &layout);
+        let _ = w.show();
+    }
     let _ = w.set_focus();
+    if settings {
+        // Erst jetzt, wenn das Fenster vorn ist: Die Oberfläche klappt die Einstellungen
+        // auf (links neben „Ton“) und passt die Fenstergröße an.
+        let _ = w.eval("window.openSettings && window.openSettings()");
+        log::info!("settings from the menu bar ({})", if right { "right-click" } else { "double-click" });
+    } else {
+        *state.last_shown.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+}
+
+/// Höchster Abstand zweier Klicks eines Doppelklicks (Systemeinstellung, sonst 0,5 s).
+fn double_click_interval() -> Duration {
+    let secs = objc2_app_kit::NSEvent::doubleClickInterval();
+    Duration::from_secs_f64(if secs.is_finite() && secs > 0.0 { secs.min(2.0) } else { 0.5 })
+}
+
+/// ctrl-Klick zählt auf dem Mac wie ein Rechtsklick.
+fn ctrl_pressed() -> bool {
+    objc2_app_kit::NSEvent::modifierFlags_class().contains(objc2_app_kit::NSEventModifierFlags::Control)
+}
+
+/// Nach einem Rechtsklick bleibt das Symbol sonst gedrückt (ohne Menü hebt das niemand auf).
+fn unhighlight(tray: &tauri::tray::TrayIcon) {
+    let _ = tray.with_inner_tray_icon(|inner| {
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+        if let Some(button) = inner.ns_status_item().and_then(|item| item.button(mtm)) {
+            button.highlight(false);
+        }
+    });
 }
 
 fn main() {
@@ -529,6 +562,7 @@ fn main() {
         .manage(AppState {
             mixer,
             last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
+            last_shown: Mutex::new(None),
             view: Mutex::new(prefs),
             layout: Mutex::new(view::Layout::default()),
         })
@@ -576,29 +610,20 @@ fn main() {
             // Automatische Updates (eine Minute nach dem Start, dann alle 6 Stunden).
             update::spawn_loop(app.handle().clone());
 
-            let quit = MenuItem::with_id(app, "quit", i18n::text("settings.quit", &[]), true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&quit])?;
-            app.manage(QuitItem(quit));
-
+            // Klick: Fenster auf und zu. Rechtsklick (auch Zwei-Finger- oder ctrl-Klick) und
+            // Doppelklick: Fenster mit den Einstellungen. „VolMix beenden“ steht dort ganz unten.
             TrayIconBuilder::with_id("volmix")
                 .icon_templated(tauri::include_image!("icons/tray.png"))
                 .tooltip("VolMix")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| {
-                    if event.id() == "quit" {
-                        quit_app(app);
-                    }
-                })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        rect,
-                        ..
-                    } = event
-                    {
-                        toggle_window(tray.app_handle(), rect);
+                    if let TrayIconEvent::Click { button, button_state: MouseButtonState::Up, rect, .. } = event {
+                        let right = button == MouseButton::Right || (button == MouseButton::Left && ctrl_pressed());
+                        if button == MouseButton::Right {
+                            unhighlight(tray);
+                        }
+                        if right || button == MouseButton::Left {
+                            tray_click(tray.app_handle(), rect, right);
+                        }
                     }
                 })
                 .build(app)?;

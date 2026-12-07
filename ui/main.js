@@ -174,6 +174,10 @@ moreBtn.addEventListener("click", () => {
   }
   fitWindow(false);
 });
+// Rechts- oder Doppelklick aufs Menüleisten-Symbol: VolMix öffnet die Einstellungen.
+window.openSettings = () => {
+  if (side.hidden) moreBtn.click();
+};
 document.getElementById("quitBtn").addEventListener("click", () => invoke("quit"));
 
 // Fehlerbericht: speichert eine Textdatei und zeigt sie im Finder.
