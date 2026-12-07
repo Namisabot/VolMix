@@ -12,9 +12,15 @@
 # - Neuer Tag "v…": bauen und als Release veröffentlichen.
 #
 # Automatische Updates: Ist das Secret TAURI_SIGNING_PRIVATE_KEY (Umgebung „release“)
-# gesetzt, entstehen
-# zusätzlich das signierte Update (VolMix_aarch64.app.tar.gz) und latest.json, das die
-# App liest. Ohne Secret wird nur die .dmg gebaut.
+# gesetzt, kommen zur .dmg das signierte Update (VolMix_aarch64.app.tar.gz) und
+# latest.json, das die App liest. Ohne Secret wird nur die .dmg veröffentlicht.
+#
+# Sicherheit: Der Job „build“ übersetzt sehr viel fremden Code (alle Rust-Bausteine).
+# Er bekommt darum weder den Signierschlüssel noch Schreibrechte. Signiert und
+# veröffentlicht wird im Job „publish“: Er übersetzt nichts, nutzt nur fest gepinnte
+# Werkzeuge und ist der einzige mit der Umgebung „release“ (Schlüssel) und mit
+# Schreibrechten. Alle Actions sind auf einen festen Commit gepinnt; Dependabot
+# schlägt neue Stände vor.
 name: VolMix bauen
 
 on:
@@ -30,7 +36,7 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   # Getrennt nach Anlass, damit eine neue Änderung kein laufendes Release abbricht.
@@ -41,22 +47,29 @@ env:
   CARGO_TERM_COLOR: always
   RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
   SNAPSHOT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  # Tauri-Kommandozeile (über npm), fest auf eine Version gepinnt. Zusammen mit dem
+  # Baustein tauri in Cargo.lock anheben.
+  TAURI_CLI_VERSION: 2.13.0
 
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
-    # Der Signierschlüssel für Updates liegt als Secret in der Umgebung „release“, die
-    # nur main und Tags „v…“ nutzen dürfen. Pull Requests bekommen ihn nicht.
-    environment:
-      name: ${{ github.event_name != 'pull_request' && 'release' || '' }}
-      deployment: false
+    # Ohne Signierschlüssel und nur mit Leserechten (siehe oben).
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain stable
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      # Offizielle Versionen werden ohne Zwischenspeicher gebaut, ganz aus dem Quellcode.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ env.RELEASE != 'true' }}
 
       - name: Logik testen (volmix-core)
         run: cargo test -p volmix-core --features testing
@@ -65,7 +78,7 @@ jobs:
         run: cargo test -p volmix-audio --lib
 
       - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
-        run: npm install --global @tauri-apps/cli@^2
+        run: npm install --global --ignore-scripts "@tauri-apps/cli@${TAURI_CLI_VERSION}"
 
       - name: Version bestimmen
         id: version
@@ -92,8 +105,6 @@ jobs:
 
       - name: App bauen
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
           VERSION: ${{ steps.version.outputs.version }}
           BUNDLE: ${{ steps.version.outputs.bundle }}
         run: |
@@ -104,12 +115,73 @@ jobs:
           if [[ -n "$BUNDLE" ]]; then
             CONFIG=$(jq --arg b "$BUNDLE" '.bundle.macOS.bundleVersion = $b' <<< "$CONFIG")
           fi
-          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-            CONFIG=$(jq '.bundle.createUpdaterArtifacts = true' <<< "$CONFIG")
-          else
-            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt: gebaut ohne Dateien für automatische Updates."
-          fi
+          # Ohne Signierschlüssel: Die Update-Datei packt der nächste Schritt, signiert
+          # wird sie im Job „publish“.
           tauri build --bundles app,dmg --config "$CONFIG"
+
+      # Hardened Runtime mit den Ausnahmen aus src-tauri/Entitlements.plist. Dazu dasselbe
+      # für eine Kopie, die so neu signiert wird wie mit der Terminal-Zeile zum Freigeben
+      # (README, Release-Texte): Sie muss beides behalten.
+      - name: Hardened Runtime prüfen
+        run: |
+          APP="target/release/bundle/macos/VolMix.app"
+          hardened() {
+            local info entitlements e
+            codesign --verify --deep "$1"
+            info=$(codesign -dv "$1" 2>&1)
+            if ! grep -q -E '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' <<< "$info"; then
+              echo "::error::$2: keine Hardened Runtime."
+              echo "$info"
+              return 1
+            fi
+            entitlements=$(codesign -d --entitlements - --xml "$1" 2>/dev/null)
+            for e in $(/usr/libexec/PlistBuddy -c Print src-tauri/Entitlements.plist | awk '/=/ { print $1 }'); do
+              if ! grep -q -F "<key>$e</key>" <<< "$entitlements"; then
+                echo "::error::$2: Ausnahme $e fehlt."
+                echo "$entitlements"
+                return 1
+              fi
+            done
+            echo "$2: Hardened Runtime mit $(grep -o '<key>' <<< "$entitlements" | wc -l | tr -d ' ') Ausnahmen"
+          }
+          hardened "$APP" "gebaute App"
+          COPY="$RUNNER_TEMP/resign/VolMix.app"
+          rm -rf "$RUNNER_TEMP/resign"
+          mkdir -p "$RUNNER_TEMP/resign"
+          cp -R "$APP" "$COPY"
+          xattr -cr "$COPY"
+          codesign --force --deep -s - --preserve-metadata=entitlements,flags,runtime "$COPY"
+          hardened "$COPY" "neu signierte Kopie (Terminal-Zeile)"
+
+      # Wie „tauri build“ mit Update-Dateien: die App als VolMix.app.tar.gz, darin ein
+      # Ordner „VolMix.app“. Ohne Zusatzdaten von macOS (sonst stecken „._“-Dateien in
+      # der App). Danach so auspacken, wie die App es beim Update tut (oberste Ebene
+      # weg), und mit dem Original vergleichen: So kommt nie ein kaputtes Update raus.
+      - name: Update-Datei packen und prüfen
+        run: |
+          APP="target/release/bundle/macos/VolMix.app"
+          mkdir -p out
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --no-acls --no-fflags --format ustar \
+            -czf out/VolMix.app.tar.gz -C "$(dirname "$APP")" VolMix.app
+          if tar -tzf out/VolMix.app.tar.gz | grep -v -E '^VolMix\.app(/|$)' | grep -q .; then
+            echo "::error::Update-Datei enthält etwas außerhalb von VolMix.app."
+            exit 1
+          fi
+          if tar -tzf out/VolMix.app.tar.gz | grep -q -E '(^|/)\._'; then
+            echo "::error::Update-Datei enthält Zusatzdateien von macOS („._…“)."
+            exit 1
+          fi
+          CHECK="$RUNNER_TEMP/update-check"
+          rm -rf "$CHECK"
+          mkdir -p "$CHECK"
+          tar -xzf out/VolMix.app.tar.gz -C "$CHECK" --strip-components 1
+          diff -r "$APP" "$CHECK"
+          EXE="Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$CHECK/Contents/Info.plist")"
+          test -x "$CHECK/$EXE"
+          if codesign --verify --deep --strict "$APP" 2>/dev/null; then
+            codesign --verify --deep --strict "$CHECK"
+          fi
+          ls -la out
 
       - name: Starttest (startet die App und bleibt sie im Leerlauf ruhig?)
         run: |
@@ -153,10 +225,78 @@ jobs:
         run: |
           mkdir -p out
           cp target/release/bundle/dmg/*.dmg out/
-          UPD=target/release/bundle/macos/VolMix.app.tar.gz
-          if [[ -f "$UPD" ]]; then
-            cp "$UPD" out/VolMix_aarch64.app.tar.gz
-            cp "$UPD.sig" out/VolMix_aarch64.app.tar.gz.sig
+          ls -la out
+
+      - name: Als Download bereitstellen (ohne Release)
+        if: ${{ github.event_name == 'workflow_dispatch' && env.RELEASE != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: VolMix-${{ steps.version.outputs.version }}
+          path: out/*.dmg
+          retention-days: 7
+
+      # Für „publish“ (veröffentlichen) und „plugins“ (Plugins mit der fertigen App laden)
+      - name: An die nächsten Jobs übergeben
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: volmix-build
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Signieren und veröffentlichen: als Testversion (jede Änderung an main) oder als
+  # Release (Tag „v…“ oder „Run workflow“). Dieser Job übersetzt nichts und führt keinen
+  # Code aus Bausteinen aus. Nur er sieht den Signierschlüssel und darf Releases anlegen.
+  publish:
+    needs: build
+    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Der Signierschlüssel liegt als Secret in der Umgebung „release“, die nur main und
+    # Tags „v…“ nutzen dürfen.
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      # Für die Release-Texte und die Beschreibung des Commits
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: volmix-build
+          path: out
+
+      - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
+        run: npm install --global --ignore-scripts "@tauri-apps/cli@${TAURI_CLI_VERSION}"
+
+      # Die Signatur gilt für genau diese Datei und diese Versionsnummer
+      # (requireSignedVersion in tauri.conf.json).
+      - name: Update signieren
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt: veröffentlicht ohne Dateien für automatische Updates."
+            rm -f out/VolMix.app.tar.gz
+            exit 0
+          fi
+          tauri signer sign --app-version "$VERSION" out/VolMix.app.tar.gz < /dev/null
+
+      # Prüft die Signatur wie die App beim Update. Passt etwas nicht (z. B. ein anderer
+      # Schlüssel als der in tauri.conf.json), wird nichts veröffentlicht.
+      - name: Signatur prüfen
+        run: |
+          if [[ -f out/VolMix.app.tar.gz ]]; then
+            .github/scripts/verify-update.sh src-tauri/tauri.conf.json out/VolMix.app.tar.gz out/VolMix.app.tar.gz.sig "$VERSION"
+            mv out/VolMix.app.tar.gz out/VolMix_aarch64.app.tar.gz
+            mv out/VolMix.app.tar.gz.sig out/VolMix_aarch64.app.tar.gz.sig
           fi
           ls -la out
 
@@ -164,7 +304,7 @@ jobs:
       # seine Signatur lautet. Aufruf: latest_json <Release-Tag> <Notiz>
       - name: Update-Beschreibung vorbereiten
         run: |
-          cat > latest_json.sh <<'SCRIPT'
+          cat > "$RUNNER_TEMP/latest_json.sh" <<'SCRIPT'
           latest_json() {
             [[ -f out/VolMix_aarch64.app.tar.gz.sig ]] || return 0
             jq -n \
@@ -178,24 +318,15 @@ jobs:
           }
           SCRIPT
 
-      - name: Als Download bereitstellen (ohne Release)
-        if: ${{ github.event_name == 'workflow_dispatch' && env.RELEASE != 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: VolMix-${{ steps.version.outputs.version }}
-          path: out/*.dmg
-          retention-days: 7
-
       - name: Testversion veröffentlichen (snapshot)
         if: ${{ env.SNAPSHOT == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           SHORT="${GITHUB_SHA::7}"
           mkdir -p snapshot
           cp out/*.dmg "snapshot/VolMix_${VERSION}_${SHORT}_aarch64.dmg"
-          source latest_json.sh
+          source "$RUNNER_TEMP/latest_json.sh"
           latest_json snapshot "Test version from commit ${SHORT}: $(git log -1 --format=%s)"
           for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
             if [[ -f "$f" ]]; then cp "$f" snapshot/; fi
@@ -218,10 +349,9 @@ jobs:
         if: ${{ env.RELEASE == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           TAG="v${VERSION}"
-          source latest_json.sh
+          source "$RUNNER_TEMP/latest_json.sh"
           latest_json "$TAG" "VolMix ${VERSION}: see what is new at github.com/${GITHUB_REPOSITORY}/releases"
           FILES=(out/*.dmg)
           for f in out/VolMix_aarch64.app.tar.gz out/latest.json; do
@@ -256,11 +386,15 @@ jobs:
     env:
       NIH_PLUG_COMMIT: de421011f41a6d10fc8c7a6084e4f4dee0143683
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain stable
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Test-Plugins bauen (NIH-plug, VST3 und CLAP)
         timeout-minutes: 25
@@ -276,6 +410,33 @@ jobs:
           cp -R target/bundled/*.vst3 ~/Library/Audio/Plug-Ins/VST3/
           cp -R target/bundled/*.clap ~/Library/Audio/Plug-Ins/CLAP/
           ls ~/Library/Audio/Plug-Ins/VST3 ~/Library/Audio/Plug-Ins/CLAP
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: volmix-build
+          path: ${{ runner.temp }}/volmix-build
+
+      # Die fertige App hat die Hardened Runtime: Lädt sie Plugins anderer Hersteller?
+      # Sie öffnet jedes Bundle so wie bei der Plugin-Suche (--volmix-scan).
+      - name: Test-Plugins mit der fertigen App laden (Hardened Runtime)
+        timeout-minutes: 5
+        run: |
+          APP_DIR="$RUNNER_TEMP/volmix-app"
+          mkdir -p "$APP_DIR"
+          tar -xzf "$RUNNER_TEMP/volmix-build/VolMix.app.tar.gz" -C "$APP_DIR"
+          APP="$APP_DIR/VolMix.app"
+          EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          FAILED=0
+          for b in ~/Library/Audio/Plug-Ins/VST3/*.vst3 ~/Library/Audio/Plug-Ins/CLAP/*.clap; do
+            f=$(tr '[:upper:]' '[:lower:]' <<< "${b##*.}")
+            if out=$("$EXE" --volmix-scan "$f" "$b" 2>&1) && grep -q '"id"' <<< "$out"; then
+              echo "geladen: $(basename "$b"): $out"
+            else
+              echo "::error::$(basename "$b") lässt sich mit der fertigen App nicht laden: $out"
+              FAILED=1
+            fi
+          done
+          exit "$FAILED"
 
       - name: Plugin-Prüfung mit Test-Plugins
         timeout-minutes: 15

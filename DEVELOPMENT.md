@@ -95,7 +95,9 @@ adapter by its prefix.
 - `volmix-core/src/report.rs` builds the text of **Export bug report**;
   `Mixer::diagnostics` adds the mixer part (only apps VolMix changes, routing and chain
   counters, each plugin's `Health`). No device names or uids, the home folder becomes
-  `~`.
+  `~`. Text a plugin writes itself (CLAP `host_log`) is logged with the target
+  `report::PLUGIN_MESSAGES`: it stays in the log file but not in the report, because a
+  plugin can write anything there (a licence name, for example).
 - A plugin adapter reports problems through `Control::health()`: `broken` turns the
   plugin red in the interface, `detail` goes into the report.
 
@@ -107,6 +109,26 @@ Needs a Mac with Rust and the Tauri command line:
 cargo install tauri-cli --version "^2" --locked
 cargo tauri build --bundles app
 ```
+
+## Signature and Hardened Runtime
+
+VolMix is signed ad hoc (`signingIdentity: "-"`, no Apple developer account) with the
+Hardened Runtime switched on (`hardenedRuntime` in `tauri.conf.json`). Among other
+things it keeps other programs from injecting code through `DYLD_…` variables and so
+using VolMix's permission to record system audio. `src-tauri/Entitlements.plist` lists
+the exceptions VolMix needs to work as before:
+
+| Entitlement | Why |
+| --- | --- |
+| `com.apple.security.device.audio-input` | Read audio through Core Audio: the tapped apps arrive as input. Without it only silence arrives. |
+| `com.apple.security.cs.disable-library-validation` | Load plugins from other makers (Audio Unit, VST3, CLAP), in the app and in the search helper. |
+| `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory` | Some plugins create code at run time (a built-in script language, copy protection). Music apps usually allow it. |
+
+Left out on purpose: `com.apple.security.cs.allow-dyld-environment-variables` and
+`com.apple.security.get-task-allow`. `build.yml` checks the flag and every entitlement
+of the built app, also after re-signing it with the Terminal line from the install
+steps (`--preserve-metadata=entitlements,flags,runtime` keeps both). The `plugins` job
+loads the test plugins with the finished app (`--volmix-scan`).
 
 ## Tests
 
@@ -163,6 +185,13 @@ The soak test prints a `SOAK_SEED` at the start. With the same number
 Every Monday Dependabot suggests grouped updates for the Rust crates (also in
 `fuzz/`) and for the workflows. New versions are only suggested after 7 days.
 
+All actions are pinned to a commit, with their version as a comment (for example
+`actions/checkout@3d3c42e… # v7.0.1`); Dependabot updates these pins.
+`dtolnay/rust-toolchain` is pinned to a commit of its `master` branch, which
+Dependabot does not follow: move that pin by hand now and then. The Tauri command
+line tool comes from npm in a fixed version, `TAURI_CLI_VERSION` in `build.yml`;
+raise it together with the `tauri` crate.
+
 ## Test versions and releases
 
 - **Test version:** after every change on `main`, `build.yml` publishes the
@@ -193,12 +222,24 @@ downloading and installing in `src-tauri/src/update.rs`.
 - **Signature:** every update is signed with a private key. The public key is in
   `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), the private one only in the
   secret `TAURI_SIGNING_PRIVATE_KEY` (no password) of the GitHub environment
-  `release`. Only `main` and tags `v*` may use this environment; pull requests build
-  without the key. With `requireSignedVersion` the signed version number must match
-  the announced one, so nobody can pass off an old version as a new one.
-- **Files:** `build.yml` adds `VolMix_aarch64.app.tar.gz` (the update) and
-  `latest.json` (version, address, signature) to every release and to the test
-  version. Without the secret only the `.dmg` is made (with a warning in the run).
+  `release`. Only `main` and tags `v*` may use this environment. With
+  `requireSignedVersion` the signed version number must match the announced one, so
+  nobody can pass off an old version as a new one.
+- **Who sees the key:** only the `publish` job of `build.yml`. It compiles nothing:
+  it takes the finished app from the `build` job, signs the update with the pinned
+  Tauri command line tool (`tauri signer sign --app-version …`), checks the signature
+  the way the app does (`.github/scripts/verify-update.sh`, with `openssl`) and
+  publishes. It is also the only job that may write to the repository. The `build`
+  job, which compiles all crates, gets neither the key nor write access. If the key
+  ever gets a password, add it as the secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in
+  the same environment.
+- **Files:** the `build` job packs the app as the update (`VolMix.app.tar.gz`, a
+  folder `VolMix.app` inside, as `tauri build` would make it) and checks it by
+  unpacking it the way the app does during an update. `publish` adds it as
+  `VolMix_aarch64.app.tar.gz`, together with `latest.json` (version, address,
+  signature), to every release and to the test version. Without the secret only the
+  `.dmg` is published (with a warning in the run). Official releases are built
+  without the Rust cache, from source only.
 - **Channels:** official versions come from `releases/latest/download/latest.json`,
   test versions from `releases/download/snapshot/latest.json`. With "Auch
   Testversionen" (also test versions) the app asks both and takes the newer one.
