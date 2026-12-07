@@ -908,40 +908,85 @@ const addFolderBtn = document.getElementById("addFolderBtn");
 const pluginCount = document.getElementById("pluginCount");
 const rescanBtn = document.getElementById("rescanBtn");
 const rememberFxBtn = document.getElementById("rememberFxBtn");
+// Gefundene Plugins in vier aufklappbaren Gruppen (Nami-Vorgabe): Audio Units von Apple,
+// Audio Units anderer Hersteller, VST3, CLAP. Darin nach Hersteller.
+const PLUGIN_GROUPS = [
+  { key: "apple", title: "plugins.groupApple", has: (id) => id.startsWith("au:") && id.endsWith(":appl") },
+  { key: "au", title: "plugins.groupAu", has: (id) => id.startsWith("au:") && !id.endsWith(":appl") },
+  { key: "vst3", title: "plugins.groupVst3", has: (id) => id.startsWith("vst3:"), always: true },
+  { key: "clap", title: "plugins.groupClap", has: (id) => id.startsWith("clap:"), always: true },
+];
+const groupOpen = {};
+function pluginSwitch(p) {
+  const b = document.createElement("button");
+  b.className = "drawer-item";
+  b.setAttribute("role", "switch");
+  b.innerHTML = '<span class="item-name"></span><span class="switch" aria-hidden="true"></span>';
+  b.querySelector(".item-name").textContent = p.name;
+  b.title = p.maker ? p.name + " · " + p.maker : p.name;
+  setSwitch(b, p.enabled);
+  b.addEventListener("click", async () => {
+    p.enabled = !p.enabled;
+    setSwitch(b, p.enabled);
+    paintPluginCount();
+    paintGroupCounts();
+    try { await invoke("set_plugin_enabled", { id: p.id, on: p.enabled }); } catch (e) { flashError(String(e)); }
+  });
+  return b;
+}
+function groupCount(g) {
+  const list = plugins.plugins.filter((p) => g.has(p.id));
+  return list.length ? t("plugins.groupCount", { active: list.filter((p) => p.enabled).length, found: list.length }) : "";
+}
+function paintGroupCounts() {
+  for (const g of PLUGIN_GROUPS) {
+    const c = pluginList.querySelector(`.plug-group[data-group="${g.key}"] .plug-count`);
+    if (c) c.textContent = groupCount(g);
+  }
+}
 function paintPluginSettings() {
   if (!plugins) return;
   setSwitch(rememberFxBtn, plugins.remember);
   const all = plugins.plugins;
   const items = [];
-  let maker = null;
-  for (const p of all) {
-    if (p.maker !== maker) {
-      maker = p.maker;
-      const g = document.createElement("div");
-      g.className = "fx-group";
-      g.textContent = maker || "—";
-      items.push(g);
-    }
-    const b = document.createElement("button");
-    b.className = "drawer-item";
-    b.setAttribute("role", "switch");
-    b.innerHTML = `<span class="item-name"><span></span>${formatBadge(p.id)}</span><span class="switch" aria-hidden="true"></span>`;
-    b.querySelector(".item-name span").textContent = p.name;
-    b.title = p.maker ? p.name + " · " + p.maker : p.name;
-    setSwitch(b, p.enabled);
-    b.addEventListener("click", async () => {
-      p.enabled = !p.enabled;
-      setSwitch(b, p.enabled);
-      paintPluginCount();
-      try { await invoke("set_plugin_enabled", { id: p.id, on: p.enabled }); } catch (e) { flashError(String(e)); }
+  for (const g of PLUGIN_GROUPS) {
+    const list = all.filter((p) => g.has(p.id));
+    if (!list.length && !g.always) continue;
+    const open = !!groupOpen[g.key];
+    const head = document.createElement("button");
+    head.className = "plug-group";
+    head.dataset.group = g.key;
+    head.setAttribute("aria-expanded", String(open));
+    head.innerHTML = `${ICONS.arrow}<span class="plug-title"></span><span class="plug-count"></span>`;
+    head.querySelector(".plug-title").textContent = t(g.title);
+    head.querySelector(".plug-count").textContent = groupCount(g);
+    head.addEventListener("click", () => {
+      groupOpen[g.key] = !groupOpen[g.key];
+      paintPluginSettings();
+      fitWindow(false);
     });
-    items.push(b);
-  }
-  if (!all.length) {
-    const n = document.createElement("div");
-    n.className = "fx-note";
-    n.textContent = t("plugins.none");
-    items.push(n);
+    items.push(head);
+    if (!open) continue;
+    const body = document.createElement("div");
+    body.className = "plug-body";
+    let maker = null;
+    for (const p of list) {
+      if (g.key !== "apple" && p.maker !== maker) {
+        maker = p.maker;
+        const m = document.createElement("div");
+        m.className = "fx-group";
+        m.textContent = maker || "—";
+        body.append(m);
+      }
+      body.append(pluginSwitch(p));
+    }
+    if (!list.length) {
+      const n = document.createElement("div");
+      n.className = "fx-note";
+      n.textContent = t("plugins.groupNone");
+      body.append(n);
+    }
+    items.push(body);
   }
   pluginList.replaceChildren(...items);
   paintFolders();

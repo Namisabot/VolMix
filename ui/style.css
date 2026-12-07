@@ -273,6 +273,17 @@ body.cmd .fx-item, body.cmd .fx-item button { cursor: grab; }
   display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--text-2);
   font-size: 9px; font-weight: 600; line-height: 13px; letter-spacing: 0.02em; color: var(--text-2); vertical-align: 1px;
 }
+/* Plugin-Gruppen in den Einstellungen (AU Apple, AU andere, VST3, CLAP), aufklappbar */
+.plug-group {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px; border-radius: 9px;
+  font-size: 13px; font-weight: 600; text-align: left;
+}
+.plug-group:hover { background: var(--hover); }
+.plug-group .fold-arrow { width: 11px; height: 11px; margin-left: 0; flex: none; }
+.plug-group[aria-expanded="true"] .fold-arrow { transform: rotate(90deg); }
+.plug-group .plug-count { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--text-2); }
+.plug-group:focus-visible { outline: 1.5px solid var(--lav); }
+.plug-body { padding-left: 10px; }
 .folder-row { cursor: default; }
 .folder-row:hover { background: none; }
 /* Einstellungen: Plugins nach Hersteller */
