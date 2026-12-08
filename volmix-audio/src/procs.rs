@@ -40,6 +40,19 @@ pub fn responsible_pid(pid: i32) -> i32 {
     unsafe { responsibility_get_pid_responsible_for_pid(pid) }
 }
 
+/// Der Prozess, der `pid` gestartet hat (0: unbekannt, z. B. weil er schon beendet ist).
+pub fn parent_pid(pid: i32) -> i32 {
+    if pid <= 0 {
+        return 0;
+    }
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    let n = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size)
+    };
+    if n == size { info.pbsi_ppid as i32 } else { 0 }
+}
+
 /// Alle geöffneten normalen Apps (mit Dock-Symbol) als (Bundle-ID, PID).
 pub fn regular_apps() -> Vec<(Option<String>, i32)> {
     NSWorkspace::sharedWorkspace()

@@ -5,6 +5,7 @@
 - **Your own plugin folders:** VolMix looks for VST3 and CLAP in the usual macOS folders. If yours are elsewhere, click **Add folder …** („Ordner hinzufügen …“) next to **Folders for VST3 and CLAP** („Ordner für VST3 und CLAP“); **×** removes a folder again.
 - **Search in the background:** the search for VST3 and CLAP runs in the background and doesn't hold up VolMix. Each VST3 and CLAP file is checked in a separate helper, so a broken plugin can't stop VolMix, and the result is remembered for the next start.
 - **System Settings under System:** System Settings („Systemeinstellungen“) is no longer listed as an app of its own; its sounds are part of **System** now, like the Finder and Activity Monitor.
+- **Games from a launcher:** some game launchers start a game's window and its sound as two separate processes, and macOS counts the sound as the launcher's. VolMix now gives that sound to the game, so its slider and mute act on what you hear.
 - **Format label:** in an app's bubble and when picking a plugin, a small label shows whether it is an AU, VST3 or CLAP.
 
 If VolMix updated itself from 0.7 or older, please quit it once and start it again: older versions installed updates while still running, which could leave an app silent until the next start.
