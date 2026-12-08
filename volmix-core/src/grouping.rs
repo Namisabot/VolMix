@@ -40,6 +40,8 @@ pub trait ProcEnv {
     fn responsible_pid(&self, pid: i32) -> i32;
     /// Infos zur App hinter einer PID; `None`, wenn es keine App ist.
     fn app_meta(&self, pid: i32) -> Option<AppMeta>;
+    /// Der Prozess, der diesen gestartet hat. 0 oder negativ heißt: unbekannt.
+    fn parent_pid(&self, pid: i32) -> i32;
 }
 
 /// VolMix selbst: taucht nie in der Liste auf.
@@ -61,14 +63,52 @@ fn is_system_app(bundle_id: &str) -> bool {
     SYSTEM_APPS.contains(&bundle_id)
 }
 
-pub fn group_by_app(procs: &[ProcInfo], env: &impl ProcEnv, own: Own) -> Vec<AppGroup> {
+/// So weit wird höchstens nach oben gesucht, wer einen Prozess gestartet hat.
+const MAX_ANCESTORS: usize = 32;
+
+/// Eine geöffnete App, die selbst aus der App `main_pid` heraus gestartet wurde und zu
+/// der der Ton-Prozess `pid` gehört: der Prozess selbst, einer seiner Vorfahren oder ein
+/// anderes Kind eines Vorfahren, der nächste zuerst. `apps`: (PID, Eltern-PID).
+///
+/// Beispiel: Ein Spiele-Launcher startet ein Skript, das zwei Prozesse startet: das Fenster
+/// des Spiels (eigene App mit Dock-Symbol) und den Prozess, der den Ton ausgibt. macOS
+/// rechnet beide dem Launcher zu, der Ton gehört aber zum Spiel.
+fn launched_app(pid: i32, main_pid: i32, apps: &[(i32, i32)], env: &impl ProcEnv) -> Option<i32> {
+    let mut cur = pid;
+    let mut chain = Vec::new();
+    while chain.len() < MAX_ANCESTORS && cur > 1 && cur != main_pid && !chain.contains(&cur) {
+        chain.push(cur);
+        cur = env.parent_pid(cur);
+    }
+    chain.into_iter().find_map(|c| {
+        apps.iter()
+            .find(|&&(app, parent)| app == c || (c != pid && parent == c))
+            .map(|&(app, _)| app)
+    })
+}
+
+/// `apps`: die geöffneten normalen Apps (Bundle-ID, PID), wie [`regular_keys`] sie bekommt.
+pub fn group_by_app(procs: &[ProcInfo], apps: &[(Option<String>, i32)], env: &impl ProcEnv, own: Own) -> Vec<AppGroup> {
+    // Geöffnete Apps mit ihrem Eltern-Prozess, nur einmal pro Durchgang abgefragt.
+    let apps: Vec<(i32, i32)> = apps
+        .iter()
+        .filter(|(_, pid)| *pid > 1 && *pid != own.pid)
+        .map(|&(_, pid)| (pid, env.parent_pid(pid)))
+        .collect();
     let mut map: BTreeMap<String, AppGroup> = BTreeMap::new();
     for p in procs {
         if p.pid == own.pid || is_ignored(&p.bundle_id) {
             continue;
         }
         let r = env.responsible_pid(p.pid);
-        let main_pid = if r > 0 { r } else { p.pid };
+        let mut main_pid = if r > 0 { r } else { p.pid };
+        // VolMix' eigene Prozesse bleiben bei VolMix.
+        if main_pid != p.pid && main_pid != own.pid {
+            let candidates: Vec<(i32, i32)> = apps.iter().copied().filter(|&(app, _)| app != main_pid).collect();
+            if let Some(app) = launched_app(p.pid, main_pid, &candidates, env) {
+                main_pid = app;
+            }
+        }
         let meta = env.app_meta(main_pid);
         let bundle = meta
             .as_ref()
@@ -140,6 +180,7 @@ mod tests {
     struct Env {
         responsible: HashMap<i32, i32>,
         meta: HashMap<i32, AppMeta>,
+        parent: HashMap<i32, i32>,
     }
 
     impl ProcEnv for Env {
@@ -148,6 +189,9 @@ mod tests {
         }
         fn app_meta(&self, pid: i32) -> Option<AppMeta> {
             self.meta.get(&pid).cloned()
+        }
+        fn parent_pid(&self, pid: i32) -> i32 {
+            self.parent.get(&pid).copied().unwrap_or(1)
         }
     }
 
@@ -169,6 +213,7 @@ mod tests {
         env.responsible.insert(12, 10);
         let groups = group_by_app(
             &[proc(5, 11, "com.google.Chrome.helper", false), proc(3, 12, "com.google.Chrome.helper", true)],
+            &[],
             &env,
             OWN,
         );
@@ -193,6 +238,7 @@ mod tests {
                 proc(4, 40, "com.apple.Music", false),
                 proc(5, 50, "com.apple.audio.coreaudiod", true), // ignoriert
             ],
+            &[],
             &env,
             OWN,
         );
@@ -216,6 +262,7 @@ mod tests {
                 proc(3, 97, "com.apple.WebKit.WebContent", true),
                 proc(4, 96, OWN.bundle_id, true), // Bundle-ID nur vom Prozess bekannt
             ],
+            &[],
             &env,
             OWN,
         );
@@ -227,16 +274,78 @@ mod tests {
         let mut env = Env::default();
         env.meta.insert(60, AppMeta { bundle_id: None, regular: true });
         env.meta.insert(70, AppMeta { bundle_id: None, regular: true });
-        let groups = group_by_app(&[proc(1, 60, "", false), proc(2, 70, "org.example.tool", false)], &env, OWN);
+        let groups = group_by_app(&[proc(1, 60, "", false), proc(2, 70, "org.example.tool", false)], &[], &env, OWN);
         let keys: Vec<&str> = groups.iter().map(|g| g.key.as_str()).collect();
         assert_eq!(keys, ["org.example.tool", "pid:60"]);
+    }
+
+    #[test]
+    fn sound_of_an_app_started_by_a_launcher_goes_to_that_app() {
+        // Spiele-Launcher (10) → Skript (11) → Fenster des Spiels (12, eigene App) und
+        // Ton-Prozess (13) mit Kind (14). macOS rechnet alle dem Launcher zu.
+        let mut env = Env::default();
+        env.meta.insert(10, app("com.example.launcher", true));
+        env.meta.insert(12, app("com.example.launcher.game.Racing", true));
+        for pid in [11, 12, 13, 14, 15] {
+            env.responsible.insert(pid, 10);
+        }
+        env.parent.insert(11, 10);
+        env.parent.insert(12, 11);
+        env.parent.insert(13, 11);
+        env.parent.insert(14, 13);
+        env.parent.insert(15, 10); // eigener Helfer des Launchers
+        let apps = [
+            (Some("com.example.launcher".to_string()), 10),
+            (Some("com.example.launcher.game.Racing".to_string()), 12),
+            (Some("org.example.other".to_string()), 30),
+        ];
+        let groups = group_by_app(
+            &[proc(1, 14, "", true), proc(2, 15, "com.example.launcher.helper", false), proc(3, 12, "", false)],
+            &apps,
+            &env,
+            OWN,
+        );
+        let keys: Vec<(&str, i32, Vec<u32>)> =
+            groups.iter().map(|g| (g.key.as_str(), g.main_pid, g.objects.clone())).collect();
+        assert_eq!(
+            keys,
+            [("com.example.launcher", 10, vec![2]), ("com.example.launcher.game.Racing", 12, vec![1, 3])]
+        );
+        assert!(groups[1].running_output);
+    }
+
+    #[test]
+    fn helpers_stay_with_their_app_when_other_apps_run() {
+        let mut env = Env::default();
+        env.meta.insert(10, app("com.google.Chrome", true));
+        env.meta.insert(20, app("com.hnc.Discord", true));
+        env.responsible.insert(11, 10);
+        env.responsible.insert(97, OWN.pid);
+        env.parent.insert(11, 10);
+        env.parent.insert(97, 20); // passt nie so, VolMix bleibt trotzdem draußen
+        let apps = [(Some("com.google.Chrome".to_string()), 10), (Some("com.hnc.Discord".to_string()), 20)];
+        let groups = group_by_app(&[proc(1, 11, "", true), proc(2, 97, "", true)], &apps, &env, OWN);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].key, "com.google.Chrome");
+        assert_eq!(groups[0].objects, vec![1]);
+    }
+
+    #[test]
+    fn broken_parent_chains_end() {
+        let mut env = Env::default();
+        env.meta.insert(10, app("a.b", true));
+        env.responsible.insert(11, 10);
+        env.parent.insert(11, 12);
+        env.parent.insert(12, 11); // Kreis
+        let groups = group_by_app(&[proc(1, 11, "", false)], &[(Some("a.b".into()), 10)], &env, OWN);
+        assert_eq!(groups[0].key, "a.b");
     }
 
     #[test]
     fn duplicate_objects_are_removed() {
         let mut env = Env::default();
         env.meta.insert(10, app("a.b", true));
-        let groups = group_by_app(&[proc(4, 10, "a.b", false), proc(4, 10, "a.b", false)], &env, OWN);
+        let groups = group_by_app(&[proc(4, 10, "a.b", false), proc(4, 10, "a.b", false)], &[], &env, OWN);
         assert_eq!(groups[0].objects, vec![4]);
     }
 
@@ -249,6 +358,7 @@ mod tests {
         env.responsible.insert(7, 5); // Quick-Look-Vorschau im Finder
         let groups = group_by_app(
             &[proc(1, 7, "com.apple.quicklook", true), proc(2, 6, "", false), proc(3, 9, "com.apple.systempreferences", false)],
+            &[],
             &env,
             OWN,
         );

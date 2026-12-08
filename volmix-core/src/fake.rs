@@ -184,6 +184,8 @@ pub struct FakeBackend {
     start: Instant,
     elapsed: Duration,
     next_object: u32,
+    /// Wer welchen Prozess gestartet hat (PID → Eltern-PID).
+    pub parents: HashMap<i32, i32>,
 }
 
 impl Default for FakeBackend {
@@ -223,6 +225,7 @@ impl FakeBackend {
             start: Instant::now(),
             elapsed: Duration::ZERO,
             next_object: 1000,
+            parents: HashMap::new(),
         }
     }
 
@@ -293,6 +296,9 @@ impl ProcEnv for FakeBackend {
     }
     fn app_meta(&self, pid: i32) -> Option<AppMeta> {
         self.apps.iter().find(|a| a.pid == pid).map(|a| AppMeta { bundle_id: a.bundle_id.clone(), regular: a.regular })
+    }
+    fn parent_pid(&self, pid: i32) -> i32 {
+        self.parents.get(&pid).copied().unwrap_or(1)
     }
 }
 
@@ -1446,9 +1452,14 @@ pub fn check_grouping(r: &mut ByteReader) -> Result<(), String> {
             let bundle = BUNDLES[r.below(BUNDLES.len())];
             b.add_app(pid, (!bundle.is_empty()).then_some(bundle), r.bool(), "");
         }
+        if r.bool() {
+            // Auch Kreise und unbekannte Eltern, die macOS so nie liefert.
+            b.parents.insert(pid, r.below(10) as i32 - 1);
+        }
     }
 
-    let groups = grouping::group_by_app(&procs, &b, own);
+    let launched = b.regular_apps();
+    let groups = grouping::group_by_app(&procs, &launched, &b, own);
     let mut keys = HashSet::new();
     for g in &groups {
         if !keys.insert(g.key.clone()) {

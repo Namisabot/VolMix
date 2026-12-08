@@ -305,10 +305,11 @@ impl<B: Backend> Mixer<B> {
         self.take_scan();
         let own = Own { pid: self.own_pid, bundle_id: &self.own_bundle };
         let procs = self.backend.processes();
-        let groups = grouping::group_by_app(&procs, &self.backend, own);
+        let apps = self.backend.regular_apps();
+        let groups = grouping::group_by_app(&procs, &apps, &self.backend, own);
         // Alle geöffneten Apps zeigen, auch die, die noch keinen Ton hatten. Ihre
         // Einstellung greift, sobald sie Ton ausgeben.
-        let regular = grouping::regular_keys(&self.backend.regular_apps(), own);
+        let regular = grouping::regular_keys(&apps, own);
         self.groups = grouping::with_regular_apps(groups, &regular);
         self.regular = regular.into_iter().map(|(k, _)| k).collect();
 
@@ -1150,6 +1151,27 @@ mod tests {
         m.set_volume("com.hnc.Discord", 1.0);
         assert_eq!(m.tap_count(), 0);
         assert_eq!(m.backend().live_taps(), 0);
+    }
+
+    #[test]
+    fn muting_a_game_started_by_a_launcher_mutes_its_sound() {
+        // Der Launcher (10) startet per Skript (11) das Spiel-Fenster (12) und den
+        // Ton-Prozess (13); macOS rechnet beide dem Launcher zu.
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("com.example.launcher"), true, "Launcher");
+        b.add_app(12, Some("com.example.launcher.game.Racing"), true, "Racing");
+        let sound = b.add_proc(13, 10, "", true);
+        b.parents.extend([(11, 10), (12, 11), (13, 11)]);
+        let mut m = mixer(b);
+
+        let apps = m.apps();
+        let racing = apps.iter().find(|a| a.key == "com.example.launcher.game.Racing").unwrap();
+        assert!(racing.playing);
+        m.set_muted("com.example.launcher.game.Racing", true);
+        let t = m.tap("com.example.launcher.game.Racing").expect("Tap für das Spiel");
+        assert_eq!(t.gain(), 0.0);
+        assert_eq!(t.objects(), [sound]);
+        assert!(m.tap("com.example.launcher").is_none());
     }
 
     #[test]

@@ -26,6 +26,10 @@ impl ProcEnv for CaBackend {
     fn app_meta(&self, pid: i32) -> Option<AppMeta> {
         icon::app_meta(pid)
     }
+
+    fn parent_pid(&self, pid: i32) -> i32 {
+        procs::parent_pid(pid)
+    }
 }
 
 impl Backend for CaBackend {
