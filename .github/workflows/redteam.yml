@@ -1,0 +1,82 @@
+# Red-Team-Tests: Greift die fertige VolMix-App auf einem Mac mit harmlosen
+# "bösen" Test-Plugins an (Ordner redteam/). Läuft nur per Knopf oder auf dem
+# Red-Team-Branch, nie bei Releases. Ohne Schlüssel, nur Leserechte.
+name: Red-Team-Tests
+
+on:
+  push:
+    branches: [claude/project-thread-c6ytjy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TAURI_CLI_VERSION: 2.13.0
+
+jobs:
+  attack:
+    name: Angriff mit Test-Plugins
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain stable
+        with:
+          toolchain: stable
+
+      - name: Tauri-Kommandozeile installieren
+        run: npm install --global --ignore-scripts "@tauri-apps/cli@${TAURI_CLI_VERSION}"
+
+      - name: App bauen (wie für Nutzer, mit Hardened Runtime)
+        run: tauri build --bundles app
+
+      - name: Test-Plugins ablegen
+        run: |
+          mkdir -p "$HOME/volmix-redteam" "$HOME/Library/Audio/Plug-Ins/CLAP" /tmp/rt-evil
+          redteam/make_bundles.sh "$HOME/Library/Audio/Plug-Ins/CLAP" CANARY RtCanary
+          redteam/make_bundles.sh "$HOME/Library/Audio/Plug-Ins/CLAP" BIGLINE RtBigline
+          redteam/make_bundles.sh "$HOME/Library/Audio/Plug-Ins/CLAP" HANG RtHang
+          redteam/make_bundles.sh /tmp/rt-evil FOLDER RtFolder
+          # Eingeschleuster Ordner in der Einstellungsdatei
+          mkdir -p "$HOME/Library/Application Support/VolMix"
+          echo '{"folders":["/tmp/rt-evil"]}' > "$HOME/Library/Application Support/VolMix/plugins.json"
+
+      - name: VolMix starten und beobachten
+        run: |
+          APP="target/release/bundle/macos/VolMix.app"
+          codesign -dv "$APP" 2>&1 | grep -E 'flags|Signature' || true
+          EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          LOG="$HOME/Library/Logs/VolMix/volmix.log"
+          "$EXE" > app.log 2>&1 &
+          PID=$!
+          MAX=0; DONE60=nein
+          for i in $(seq 1 850); do   # gut 170 s
+            R=$(ps -o rss= -p "$PID" 2>/dev/null | tr -d ' ' || echo 0)
+            [ -n "$R" ] && [ "$R" -gt "$MAX" ] && MAX=$R
+            if [ "$i" -eq 300 ] && grep -q 'plugin search (VST3, CLAP):' "$LOG" 2>/dev/null; then DONE60=ja; fi
+            sleep 0.2
+          done
+          ALIVE=ja; kill -0 "$PID" 2>/dev/null || ALIVE=nein
+          kill "$PID" 2>/dev/null || true
+          {
+            echo "### Red-Team-Ergebnis"
+            echo "| Angriff | Ergebnis |"
+            echo "|---|---|"
+            for w in canary folder bigline hang; do
+              if [ -f "$HOME/volmix-redteam/$w.txt" ]; then
+                echo "| $w: Code lief | ja: $(cat "$HOME/volmix-redteam/$w.txt") |"
+              else
+                echo "| $w: Code lief | nein |"
+              fi
+            done
+            echo "| größter Speicher von VolMix | $((MAX / 1024)) MB |"
+            echo "| Plugin-Suche nach 60 s fertig | $DONE60 |"
+            echo "| VolMix lebt nach 170 s | $ALIVE |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "--- Protokoll ---"
+          grep -i -E 'plugin|search' "$LOG" | tail -30 || true
+          tail -20 app.log || true
