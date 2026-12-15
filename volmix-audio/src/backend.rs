@@ -122,4 +122,7 @@ impl TapHandle for AppTap {
     fn silence(&self) -> Option<std::time::Duration> {
         Some(AppTap::silence(self))
     }
+    fn heard(&self) -> Option<bool> {
+        Some(AppTap::heard(self))
+    }
 }

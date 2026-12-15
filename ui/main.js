@@ -87,11 +87,17 @@ const held = (id) => (holdUntil.get(id) || 0) > Date.now();
 function setFill(slider, v) { slider.style.setProperty("--p", Math.round(v * 100) + "%"); }
 
 const errorBox = document.getElementById("error");
-function showError(msg) {
+const errorText = document.getElementById("errorText");
+// Knopf zu den Systemeinstellungen, wenn macOS keinen Zugriff auf den Ton anderer Apps gibt.
+const accessBtn = document.getElementById("accessBtn");
+accessBtn.addEventListener("click", () => invoke("open_access_settings").catch(() => {}));
+function showError(msg, noAccess = false) {
   msg = msg || "";
-  if (errorBox.textContent === msg && errorBox.hidden === !msg) return;
-  errorBox.textContent = msg;
+  noAccess = !!msg && noAccess;
+  if (errorText.textContent === msg && errorBox.hidden === !msg && accessBtn.hidden === !noAccess) return;
+  errorText.textContent = msg;
   errorBox.hidden = !msg;
+  accessBtn.hidden = !noAccess;
   scheduleGlass();
 }
 // Fehler aus der Oberfläche selbst bleiben ein paar Sekunden stehen.
@@ -1316,7 +1322,7 @@ async function refreshInner() {
     showError(String(e));
     return;
   }
-  showError(snap.error || (Date.now() < localErrorUntil ? localError : ""));
+  showError(snap.error || (Date.now() < localErrorUntil ? localError : ""), snap.no_access);
 
   if (!held("out")) out.state = snap.output;
   else if (out.state) {

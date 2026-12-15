@@ -142,6 +142,10 @@ real apps and audio devices it uses a simulated environment there (feature `test
   `build.yml`.
 - **Start test:** every change is built on a Mac. The finished app is started there
   as a trial and may use at most 20 % CPU while idle.
+- **Start test on macOS 27:** for pushes and pull requests, job `macos27` starts the
+  same finished app on GitHub's macOS 27 Mac (label `xcode-27`) with
+  `--volmix-open-window`, which opens the window with the settings a few seconds after
+  the start (glass and web view). It only informs and never holds anything up.
 - **Plugin check:** after the start test, `build.yml` runs
   `cargo run --release -p volmix-audio --example plugin_check`. It loads every effect
   plugin on the runner (Audio Units of macOS, and VST3/CLAP in the standard folders),
@@ -250,6 +254,17 @@ downloading and installing in `src-tauri/src/update.rs`.
   26.6, most likely because macOS checks the running ad-hoc signed code against the
   replaced files), so the app it routes went quiet until VolMix restarted. The log shows `routing receives only silence` when a routed
   app plays but nothing arrives.
+- **No access to app sound:** without the permission "System Audio Recording Only"
+  (System Settings > Privacy & Security > Screen & System Audio Recording) macOS
+  delivers only silence to a process tap, without an error, and the tapped app would
+  go quiet. Developers report this for macOS 27 in particular, and that an ad-hoc
+  signed app can lose the permission when its code changes. There is no public API to
+  ask for the permission's state. So the mixer watches for it (`Mixer::watch_access`):
+  if no routing has received any sound since VolMix started, and a playing app gets
+  only silence for 5 s from its new routing, it removes every routing that never got
+  sound (the apps play normally again), shows a note with a button to System Settings,
+  and only tries again when the user changes something or after 5 minutes. Once any
+  routing receives sound, everything is back to normal.
 - **Lost key:** create a new key pair, put the public key into `tauri.conf.json` and
   the private one into the secret. Versions that are already installed then have to
   be updated by hand once.

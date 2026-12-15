@@ -46,6 +46,9 @@ struct Snapshot {
     /// Ausgeblendete Apps (für das ⋯-Menü)
     hidden: Vec<HiddenApp>,
     error: Option<String>,
+    /// macOS gibt anscheinend keinen Zugriff auf den Ton anderer Apps (Knopf zu den
+    /// Systemeinstellungen zeigen)
+    no_access: bool,
     /// Stand der automatischen Updates
     update: update::UpdateStatus,
     /// Eigene Ausgabegeräte merken (sonst nur, solange die App läuft)
@@ -117,6 +120,7 @@ async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Update
         apps: m.apps(),
         hidden: m.hidden_apps(),
         error: m.error(),
+        no_access: m.no_access(),
         update,
         remember_outputs: m.remember_outputs(),
         plugin_scan: m.plugin_scan(),
@@ -510,6 +514,17 @@ async fn open_login_settings() -> Result<(), String> {
     Ok(())
 }
 
+/// Systemeinstellungen > Datenschutz & Sicherheit > Bildschirm- & Systemaudioaufnahme
+/// (dort steht „Nur Systemaudioaufnahme“).
+#[tauri::command]
+async fn open_access_settings() -> Result<(), String> {
+    std::process::Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .status()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Klick aufs Menüleisten-Symbol. Links: Fenster auf oder zu. Rechts, oder der zweite
 /// Klick eines Doppelklicks: Fenster auf (bleibt auf) und Einstellungen zeigen.
 fn tray_click(app: &AppHandle, icon_rect: tauri::Rect, right: bool) {
@@ -570,6 +585,9 @@ fn unhighlight(tray: &tauri::tray::TrayIcon) {
         }
     });
 }
+
+/// Startargument für den Starttest: öffnet das Fenster samt Einstellungen kurz nach dem Start.
+const OPEN_WINDOW_ARG: &str = "--volmix-open-window";
 
 fn main() {
     // Als Such-Prozess für ein Plugin-Bundle gestartet? Dann nur das, ganz ohne Fenster.
@@ -678,7 +696,8 @@ fn main() {
             install_update,
             get_login_item,
             set_login_item,
-            open_login_settings
+            open_login_settings,
+            open_access_settings
         ])
         .setup(|app| {
             // Kein Dock-Symbol, nur Menüleiste.
@@ -707,6 +726,24 @@ fn main() {
                     }
                 })
                 .build(app)?;
+
+            // Nur für den Starttest: Fenster mit Einstellungen öffnen, wie nach einem
+            // Rechtsklick aufs Symbol. So prüft der Test auch Glas und Oberfläche.
+            if std::env::args().any(|a| a == OPEN_WINDOW_ARG) {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(3));
+                    let h = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let rect = h.tray_by_id("volmix").and_then(|t| t.rect().ok().flatten()).unwrap_or(tauri::Rect {
+                            position: tauri::PhysicalPosition::new(800.0, 0.0).into(),
+                            size: tauri::PhysicalSize::new(44.0, 48.0).into(),
+                        });
+                        log::info!("start test: opening the window with settings");
+                        tray_click(&h, rect, true);
+                    });
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
