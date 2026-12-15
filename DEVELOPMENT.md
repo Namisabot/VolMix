@@ -261,10 +261,16 @@ downloading and installing in `src-tauri/src/update.rs`.
   signed app can lose the permission when its code changes. There is no public API to
   ask for the permission's state. So the mixer watches for it (`Mixer::watch_access`):
   if no routing has received any sound since VolMix started, and a playing app gets
-  only silence for 5 s from its new routing, it removes every routing that never got
-  sound (the apps play normally again), shows a note with a button to System Settings,
-  and only tries again when the user changes something or after 5 minutes. Once any
-  routing receives sound, everything is back to normal.
+  only silence for 5 s from its new routing, it removes the routing of that app only
+  (it plays normally again) and tries again when the user changes something on it or
+  after 5 minutes. All other apps keep their settings, and a muted app always keeps
+  its routing (without access it is silent anyway). This way an app that plays only
+  digital silence (a web page, an idle voice chat) cannot switch off the volume and
+  mute settings of the other apps; that was possible in the first version of this
+  check. The note with a button to System Settings appears once two apps are affected,
+  or when the user changed something on an affected app and again only silence
+  arrived. Once any routing receives sound, everything is back to normal and the
+  affected apps get their routing back.
 - **Lost key:** create a new key pair, put the public key into `tauri.conf.json` and
   the private one into the secret. Versions that are already installed then have to
   be updated by hand once.
