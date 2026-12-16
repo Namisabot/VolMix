@@ -2,7 +2,7 @@
 
 use std::ffi::CStr;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +33,9 @@ pub struct Shared {
     peak: AtomicU32,
     /// Frames völliger Stille am Eingang seit dem letzten Ton (bzw. seit dem Start).
     silent_frames: AtomicU64,
+    /// Kam seit dem Start schon einmal Ton an? Ohne Erlaubnis für den Ton anderer Apps
+    /// liefert macOS nur Stille, ohne Fehler.
+    heard: AtomicBool,
 }
 
 impl Shared {
@@ -44,6 +47,7 @@ impl Shared {
             frames: AtomicU32::new(0),
             peak: AtomicU32::new(0),
             silent_frames: AtomicU64::new(0),
+            heard: AtomicBool::new(false),
         })
     }
     pub fn set_gain(&self, gain: f32) {
@@ -98,6 +102,11 @@ impl AppTap {
     pub fn silence(&self) -> Duration {
         let frames = self.shared.silent_frames.load(Ordering::Relaxed);
         if self.rate > 0.0 { Duration::from_secs_f64(frames as f64 / self.rate) } else { Duration::ZERO }
+    }
+
+    /// Kam seit dem Bau schon einmal Ton an?
+    pub fn heard(&self) -> bool {
+        self.shared.heard.load(Ordering::Relaxed)
     }
 }
 
@@ -295,6 +304,7 @@ unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferLis
             sh.silent_frames.fetch_add(u64::from(frames), Ordering::Relaxed);
         } else {
             sh.silent_frames.store(0, Ordering::Relaxed);
+            sh.heard.store(true, Ordering::Relaxed);
         }
     }
     let inputs = unsafe { buffers(input) }.iter().map(|b| {

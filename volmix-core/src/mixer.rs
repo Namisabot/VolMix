@@ -136,6 +136,10 @@ pub trait TapHandle {
     fn silence(&self) -> Option<Duration> {
         None
     }
+    /// Kam seit dem Bau schon einmal Ton an (`None`: unbekannt)?
+    fn heard(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Alles, was der Mixer vom System braucht.
@@ -176,6 +180,12 @@ pub const USER_RETRY: Duration = Duration::from_secs(1);
 pub const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Schlüssel für Fehler beim Ausgabegerät.
 const OUTPUT_ERROR_KEY: &str = "\u{0}output";
+/// Schlüssel für den Hinweis „kein Zugriff auf den Ton anderer Apps“.
+const NO_ACCESS_KEY: &str = "\u{0}access";
+/// Nach einer zurückgenommenen Umleitung (siehe [`Mixer::watch_access`]): frühester
+/// neuer Versuch von selbst (ändert der Nutzer etwas an der App, sofort). Jeder Versuch
+/// lässt die App bis zu [`SILENCE_NOTE`] lang verstummen, darum selten.
+pub const NO_ACCESS_RETRY: Duration = Duration::from_secs(300);
 /// Höchstens so viele Plugins pro Durchgang laden (beim Start mit vielen gemerkten).
 /// Ab so viel völliger Stille an der Umleitung einer spielenden App steht es im Protokoll.
 pub const SILENCE_NOTE: Duration = Duration::from_secs(5);
@@ -234,6 +244,16 @@ pub struct Mixer<B: Backend> {
     silent: HashSet<String>,
     /// Apps, die schon einmal Ton abgespielt haben (solange sie laufen).
     seen_playing: HashSet<String>,
+    /// Ist an einer Umleitung schon einmal Ton angekommen (seit dem Start von VolMix)?
+    /// Dann gibt macOS Zugriff auf den Ton anderer Apps.
+    heard_ever: bool,
+    /// Apps, deren Umleitung zurückgenommen wurde, weil nur Stille ankam, obwohl sie
+    /// spielten (siehe [`Mixer::watch_access`]), mit Zeitpunkt.
+    released: HashMap<String, Instant>,
+    /// Apps aus `released`, bei denen der Nutzer etwas geändert hat (neuer Versuch).
+    user_retried: HashSet<String>,
+    /// Gibt macOS anscheinend keinen Zugriff auf den Ton anderer Apps (Hinweis zeigen)?
+    no_access: bool,
     /// Geöffnete normale Apps. Sie stehen immer in der Liste.
     regular: HashSet<String>,
     names: HashMap<String, String>,
@@ -276,6 +296,10 @@ impl<B: Backend> Mixer<B> {
             taps: HashMap::new(),
             silent: HashSet::new(),
             seen_playing: HashSet::new(),
+            heard_ever: false,
+            released: HashMap::new(),
+            user_retried: HashSet::new(),
+            no_access: false,
             regular: HashSet::new(),
             names: HashMap::new(),
             icons: HashMap::new(),
@@ -322,7 +346,9 @@ impl<B: Backend> Mixer<B> {
         }
         self.taps.retain(|k, _| live.contains(k));
         self.failures.retain(|k, _| live.contains(k));
-        self.errors.retain(|k, _| k == OUTPUT_ERROR_KEY || live.contains(k));
+        self.released.retain(|k, _| live.contains(k));
+        self.user_retried.retain(|k| live.contains(k));
+        self.errors.retain(|k, _| k == OUTPUT_ERROR_KEY || k == NO_ACCESS_KEY || live.contains(k));
         self.names.retain(|k, _| live.contains(k));
         self.icons.retain(|k, _| live.contains(k));
         self.seen_playing.retain(|k| live.contains(k));
@@ -402,6 +428,16 @@ impl<B: Backend> Mixer<B> {
             let wait = if by_user { USER_RETRY } else { f.wait() };
             if self.backend.now().saturating_duration_since(f.at) < wait {
                 return;
+            }
+        }
+        // Kam an der Umleitung dieser App nur Stille an: nur selten von selbst neu versuchen.
+        if let Some(&at) = self.released.get(&g.key) {
+            if !by_user && self.backend.now().saturating_duration_since(at) < NO_ACCESS_RETRY {
+                return;
+            }
+            self.released.remove(&g.key);
+            if by_user {
+                self.user_retried.insert(g.key.clone());
             }
         }
         if !by_user && self.new_taps >= MAX_NEW_TAPS_PER_REFRESH {
@@ -913,7 +949,74 @@ impl<B: Backend> Mixer<B> {
                 info!("{app}: plugin {id} works again");
             }
         }
+        self.watch_access();
         self.watch_silence();
+    }
+
+    /// Schutz, falls macOS keinen Zugriff auf den Ton anderer Apps gibt (Erlaubnis
+    /// „Nur Systemaudioaufnahme“ fehlt, etwa nach einem Update). Dann kommt an jeder
+    /// Umleitung nur Stille an, ohne Fehler, und die App wäre stumm, weil macOS ihren
+    /// eigenen Ton während der Umleitung abschaltet.
+    ///
+    /// Erkennung: Seit dem Start von VolMix kam an keiner Umleitung je Ton an, und eine
+    /// App spielt seit dem Bau ihrer Umleitung [`SILENCE_NOTE`] lang nur Stille. Dann
+    /// nimmt VolMix nur die Umleitung DIESER App zurück, damit sie hörbar bleibt. Alle
+    /// anderen Apps behalten ihre Einstellung: Eine App, die nur Stille abspielt (etwa
+    /// eine Webseite oder ein Sprachchat im Leerlauf), kann so nicht die Lautstärken
+    /// und Stummschaltungen der anderen Apps abschalten. Stumm geschaltete Apps bleiben
+    /// immer umgeleitet (ohne Zugriff sind sie ohnehin still, wie gewünscht).
+    ///
+    /// Der Hinweis mit dem Knopf zu den Systemeinstellungen erscheint erst, wenn zwei
+    /// Apps betroffen sind oder der Nutzer an einer betroffenen App etwas geändert hat
+    /// und wieder nur Stille ankam. Neu versucht wird, wenn der Nutzer an der App etwas
+    /// ändert, sonst nach [`NO_ACCESS_RETRY`]. Sobald irgendwo Ton ankommt, ist alles
+    /// wieder normal und die zurückgenommenen Apps werden wieder umgeleitet.
+    fn watch_access(&mut self) {
+        if self.taps.values().any(|t| t.heard() == Some(true)) {
+            self.heard_ever = true;
+            if self.no_access || !self.released.is_empty() {
+                info!("sound arrives at a routing: access to the sound of other apps works");
+            }
+            self.released.clear();
+            self.user_retried.clear();
+            self.no_access = false;
+            self.errors.remove(NO_ACCESS_KEY);
+        }
+        if self.heard_ever {
+            return;
+        }
+        let stuck: Vec<String> = self
+            .taps
+            .iter()
+            .filter(|(key, t)| {
+                t.heard() == Some(false)
+                    && t.silence().is_some_and(|d| d >= SILENCE_NOTE)
+                    && self.store.get(key).gain() > 0.0
+                    && self.groups.iter().any(|g| &g.key == *key && g.running_output)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        let now = self.backend.now();
+        for key in stuck {
+            warn!(
+                "{}: routing never received sound although the app plays, routing off so the app stays audible (macOS may give no access to app sound: System Audio Recording)",
+                self.label(&key)
+            );
+            self.taps.remove(&key);
+            let tried = self.user_retried.remove(&key);
+            self.released.insert(key, now);
+            if tried || self.released.len() >= 2 {
+                self.no_access = true;
+            }
+        }
+        if self.no_access {
+            self.errors.insert(NO_ACCESS_KEY.to_string(), crate::i18n::text("error.noAccess", &[]));
+        }
+    }
+
+    /// Gibt macOS anscheinend keinen Zugriff auf den Ton anderer Apps?
+    pub fn no_access(&self) -> bool {
+        self.no_access
     }
 
     /// Ins Protokoll: Eine App spielt, aber an ihrer Umleitung kommt nur völlige Stille an
@@ -957,6 +1060,7 @@ impl<B: Backend> Mixer<B> {
         let _ = writeln!(out, "plugins found: {}, enabled: {}", self.plugins.len(), fx.enabled.len());
         let _ = writeln!(out, "remember plugins: {}, remember outputs: {}", yes(fx.remember), yes(self.store.remember_outputs()));
         let _ = writeln!(out, "output devices: {}, routings: {}", self.connected.len(), self.taps.len());
+        let _ = writeln!(out, "sound arrived at a routing: {}, routings off for silence: {}, looks like no access: {}", yes(self.heard_ever), self.released.len(), yes(self.no_access));
         if let Some(e) = self.errors.get(OUTPUT_ERROR_KEY) {
             let _ = writeln!(out, "output error: {e}");
         }
@@ -1449,6 +1553,132 @@ mod tests {
         m.set_volume("a.app", 1.0);
         m.refresh();
         assert!(m.tap("a.app").is_none() && m.silent.is_empty());
+    }
+
+    #[test]
+    fn without_access_apps_stay_audible() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        b.add_app(20, Some("b.app"), true, "B");
+        b.add_proc(20, 20, "b.app", false);
+        b.set_no_access(true);
+        let mut m = mixer(b);
+        m.set_volume("a.app", 0.5);
+        m.set_volume("b.app", 0.3);
+        assert_eq!(m.tap_count(), 2);
+        let quiet = |m: &Mixer<FakeBackend>, k: &str, d: Duration| m.tap(k).expect("Umleitung").set_silence(d);
+
+        // Kurz still: noch nichts
+        quiet(&m, "a.app", Duration::from_secs(2));
+        m.refresh();
+        assert!(!m.no_access() && m.tap_count() == 2);
+        // Lange nur Stille, obwohl A spielt: nur die Umleitung von A weg, noch kein Hinweis
+        quiet(&m, "a.app", SILENCE_NOTE);
+        m.refresh();
+        assert!(m.tap("a.app").is_none() && m.tap("b.app").is_some());
+        assert!(!m.no_access() && m.error().is_none(), "{:?}", m.error());
+        // Von selbst kein neuer Versuch für A, erst nach NO_ACCESS_RETRY
+        m.backend_mut().advance(Duration::from_secs(60));
+        m.refresh();
+        assert!(m.tap("a.app").is_none());
+        // Jetzt spielt auch B, und auch dort kommt nur Stille an: zweite App, Hinweis da
+        m.backend_mut().set_playing(20, true);
+        quiet(&m, "b.app", SILENCE_NOTE);
+        m.refresh();
+        assert_eq!(m.tap_count(), 0);
+        assert!(m.no_access());
+        assert!(m.error().is_some_and(|e| e.contains("System")), "{:?}", m.error());
+        m.backend_mut().advance(NO_ACCESS_RETRY);
+        m.refresh();
+        assert_eq!(m.tap_count(), 2);
+        quiet(&m, "a.app", SILENCE_NOTE);
+        quiet(&m, "b.app", SILENCE_NOTE);
+        m.refresh();
+        assert_eq!(m.tap_count(), 0);
+
+        // Der Nutzer erlaubt es und bewegt einen Regler: sofort neuer Versuch, Ton kommt an
+        m.backend_mut().set_no_access(false);
+        m.set_volume("a.app", 0.4);
+        assert!(m.tap("a.app").is_some());
+        m.refresh();
+        assert!(!m.no_access() && m.error().is_none());
+        // B kommt gleich wieder dazu, ohne auf NO_ACCESS_RETRY zu warten
+        m.refresh();
+        assert_eq!(m.tap_count(), 2);
+        // Kam einmal Ton an, gilt Stille nicht mehr als fehlender Zugriff (Pause, Fehler von macOS)
+        m.tap("b.app").unwrap().set_heard(false);
+        m.tap("b.app").unwrap().set_silence(Duration::from_secs(60));
+        m.refresh();
+        assert!(!m.no_access() && m.tap_count() == 2);
+    }
+
+    #[test]
+    fn without_access_hint_after_user_retry() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        b.set_no_access(true);
+        let mut m = mixer(b);
+        m.set_volume("a.app", 0.5);
+        m.tap("a.app").unwrap().set_silence(SILENCE_NOTE);
+        m.refresh();
+        assert!(m.tap("a.app").is_none() && !m.no_access());
+        // Der Nutzer bewegt den Regler: neuer Versuch, wieder nur Stille, jetzt mit Hinweis
+        m.set_volume("a.app", 0.4);
+        assert!(m.tap("a.app").is_some());
+        m.tap("a.app").unwrap().set_silence(SILENCE_NOTE);
+        m.refresh();
+        assert!(m.tap("a.app").is_none() && m.no_access());
+        assert!(m.error().is_some_and(|e| e.contains("System")), "{:?}", m.error());
+    }
+
+    /// Red-Team (15.12.): Zugriff ist da, aber eine App spielt nur digitale Stille (etwa
+    /// eine Webseite mit stillem Ton). Das darf die Einstellungen der anderen Apps nicht
+    /// abschalten, vor allem keine Stummschaltung.
+    #[test]
+    fn silent_player_keeps_other_apps_settings() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", true);
+        b.add_app(20, Some("b.app"), true, "B");
+        b.add_proc(20, 20, "b.app", false);
+        b.add_app(30, Some("c.app"), true, "C");
+        b.add_proc(30, 30, "c.app", true);
+        let mut m = mixer(b);
+        m.set_volume("a.app", 0.5);
+        m.set_muted("b.app", true);
+        m.set_muted("c.app", true);
+        assert_eq!(m.tap_count(), 3);
+        for k in ["a.app", "b.app", "c.app"] {
+            m.tap(k).unwrap().set_heard(false);
+        }
+        // A und die stumm geschaltete C spielen nur Stille, B ist leise
+        m.tap("a.app").unwrap().set_silence(SILENCE_NOTE);
+        m.tap("c.app").unwrap().set_silence(SILENCE_NOTE);
+        m.refresh();
+        assert!(m.tap("a.app").is_none(), "nur A wird zurückgenommen");
+        assert!(m.tap("b.app").is_some(), "B bleibt stumm");
+        assert!(m.tap("c.app").is_some(), "stumm geschaltete Apps bleiben immer umgeleitet");
+        assert!(!m.no_access());
+        // Sobald an irgendeiner Umleitung Ton ankommt, bekommt A seine Einstellung zurück
+        m.tap("b.app").unwrap().set_heard(true);
+        m.refresh();
+        m.refresh();
+        assert!(m.tap("a.app").is_some() && m.tap_count() == 3);
+    }
+
+    #[test]
+    fn silence_without_playing_is_not_missing_access() {
+        let mut b = FakeBackend::new();
+        b.add_app(10, Some("a.app"), true, "A");
+        b.add_proc(10, 10, "a.app", false);
+        b.set_no_access(true);
+        let mut m = mixer(b);
+        m.set_volume("a.app", 0.5);
+        m.tap("a.app").unwrap().set_silence(Duration::from_secs(60));
+        m.refresh();
+        assert!(!m.no_access() && m.tap_count() == 1);
     }
 
     #[test]

@@ -127,6 +127,8 @@
   "error.pluginLoad": "“{name}” couldn’t be loaded.",
   "error.pluginGone": "This plugin is no longer in the list.",
   "error.pluginNoWindow": "This plugin has no window of its own.",
+  "error.noAccess": "macOS seems to give VolMix no access to the sound of other apps, so VolMix leaves the volume of affected apps unchanged for now. Please allow VolMix in System Settings > Privacy & Security > Screen & System Audio Recording > System Audio Recording Only, then move a slider.",
+  "error.noAccessOpen": "Open System Settings",
   "error.report": "Could not save the bug report ({detail}).",
   "device.unnamed": "Device {id}"
 }

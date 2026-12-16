@@ -127,6 +127,8 @@
   "error.pluginLoad": "„{name}“ ließ sich nicht laden.",
   "error.pluginGone": "Dieses Plugin ist nicht mehr in der Liste.",
   "error.pluginNoWindow": "Dieses Plugin hat kein eigenes Fenster.",
+  "error.noAccess": "macOS gibt VolMix anscheinend keinen Zugriff auf den Ton anderer Apps, darum ändert VolMix die Lautstärke betroffener Apps vorerst nicht. Bitte VolMix in den Systemeinstellungen unter Datenschutz & Sicherheit > Bildschirm- & Systemaudioaufnahme > Nur Systemaudioaufnahme erlauben und danach einen Regler bewegen.",
+  "error.noAccessOpen": "Systemeinstellungen öffnen",
   "error.report": "Der Fehlerbericht ließ sich nicht speichern ({detail}).",
   "device.unnamed": "Gerät {id}"
 }

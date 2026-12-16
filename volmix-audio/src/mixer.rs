@@ -58,6 +58,11 @@ impl Mixer {
         self.inner.error()
     }
 
+    /// Gibt macOS anscheinend keinen Zugriff auf den Ton anderer Apps?
+    pub fn no_access(&self) -> bool {
+        self.inner.no_access()
+    }
+
     /// Spielt gerade eine leiser gestellte App Ton ab?
     pub fn busy(&self) -> bool {
         self.inner.busy()
