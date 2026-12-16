@@ -5,6 +5,7 @@
 //! (`volmix-audio`, `src-tauri`) verbinden ihn nur noch mit Core Audio und AppKit.
 
 pub mod abl;
+pub mod child;
 pub mod device;
 pub mod dsp;
 pub mod fx;

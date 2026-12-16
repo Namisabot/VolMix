@@ -4133,6 +4133,7 @@ dependencies = [
 name = "volmix-core"
 version = "0.8.1"
 dependencies = [
+ "libc",
  "log",
  "semver",
  "serde",

@@ -59,7 +59,12 @@ adapter per format (Audio Unit, VST3, CLAP).
   `CLAP_PATH` and in the user's own folders (saved in `plugins.json`). Each bundle is
   opened in a child process (`VolMix --volmix-scan <vst3|clap> <bundle>`, at most 4 at
   a time, 20 seconds each) that prints one JSON line per effect, so a plugin that
-  crashes or hangs while loading can't take VolMix down. Results are cached per bundle
+  crashes or hangs while loading can't take VolMix down. `volmix-core/src/child.rs`
+  runs it: at most 256 KiB of output are read, the child gets its own process group
+  that is killed when it ends, and VolMix never waits past the time limit, even if
+  a process the plugin started keeps the output open (red-team test, 15.12.2026: a
+  test plugin printing 1 GB made VolMix grow to about 1 GB, and a leftover process
+  held up the search for minutes). Results are cached per bundle
   in `~/Library/Caches/VolMix/plugin-scan.json` and only checked again when the bundle
   changes; bundles that failed are only tried again on **Search again**. Because of
   this child mode, `scan::child_main()` must be the first call in `main()` (also in
