@@ -10,9 +10,8 @@
 //! hoch, sobald es sich ändert.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -34,6 +33,8 @@ const MAX_DEPTH: usize = 6;
 const MAX_BUNDLES: usize = 2000;
 /// Höchstens so viele Plugins pro Bundle.
 const MAX_PER_BUNDLE: usize = 64;
+/// Höchstens so viel Ausgabe eines Such-Prozesses (64 Plugins brauchen weit weniger).
+const MAX_OUTPUT: u64 = 256 * 1024;
 
 /// Plugin-Format eines Bundles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -404,57 +405,30 @@ fn publish(st: &mut State, bundles: &[(PathBuf, Format)]) {
     st.found = found;
 }
 
-/// Ein Bundle in einem eigenen Prozess öffnen und seine Effekte auslesen.
+/// Ein Bundle in einem eigenen Prozess öffnen und seine Effekte auslesen. Zeitgrenze,
+/// begrenzte Ausgabe und Aufräumen übernimmt [`volmix_core::child`]: Ein bösartiges oder
+/// kaputtes Plugin kann VolMix so weder den Speicher füllen noch die Suche aufhalten.
 fn open(bundle: &Path, format: Format) -> Result<Vec<Plugin>, String> {
+    use volmix_core::child::{self, Limits, Outcome};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
-        .arg(SCAN_ARG)
-        .arg(format.ext())
-        .arg(bundle)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("search process: {e}"))?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut lines = Vec::new();
-        if let Some(out) = stdout {
-            lines.extend(
-                BufReader::new(out)
-                    .lines()
-                    .map_while(Result::ok)
-                    .take(MAX_PER_BUNDLE + 4),
-            );
-        }
-        lines
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut e) = stderr {
-            let _ = e.by_ref().take(4096).read_to_string(&mut text);
-        }
-        text
-    });
-    let end = Instant::now() + BUNDLE_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
+    let mut cmd = Command::new(exe);
+    cmd.arg(SCAN_ARG).arg(format.ext()).arg(bundle);
+    let limits = Limits {
+        timeout: BUNDLE_TIMEOUT,
+        max_stdout: MAX_OUTPUT,
+        max_stderr: 4096,
     };
-    let lines = reader.join().unwrap_or_default();
-    let err = err_reader.join().unwrap_or_default();
-    let Some(status) = status else {
+    let outcome = child::run(&mut cmd, limits).map_err(|e| format!("search process: {e}"))?;
+    let Outcome::Exited {
+        status,
+        stdout,
+        stderr,
+    } = outcome
+    else {
         return Err(format!("no answer within {} s", BUNDLE_TIMEOUT.as_secs()));
     };
     if !status.success() {
+        let err = String::from_utf8_lossy(&stderr);
         let why = err
             .lines()
             .last()
@@ -468,8 +442,9 @@ fn open(bundle: &Path, format: Format) -> Result<Vec<Plugin>, String> {
             if why.is_empty() { "" } else { ": " }
         ));
     }
-    Ok(lines
-        .iter()
+    Ok(String::from_utf8_lossy(&stdout)
+        .lines()
+        .take(MAX_PER_BUNDLE + 4)
         .filter_map(|l| serde_json::from_str::<Plugin>(l).ok())
         .take(MAX_PER_BUNDLE)
         .collect())
