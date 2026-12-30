@@ -73,6 +73,7 @@ pub struct ViewPrefs {
     pub look_open: bool,
     pub update_open: bool,
     pub plugins_open: bool,
+    pub vis_open: bool,
     pub hidden_open: bool,
     /// Gruppen in „Plugins“ aufgeklappt? Audio Units von Apple, Audio Units anderer
     /// Hersteller, VST3, CLAP. Standard: alle zu.
@@ -95,6 +96,7 @@ impl Default for ViewPrefs {
             look_open: false,
             update_open: true,
             plugins_open: false,
+            vis_open: false,
             hidden_open: false,
             fx_apple_open: false,
             fx_au_open: false,
@@ -174,6 +176,7 @@ impl ViewPrefs {
             look_open: flag("look_open", d.look_open),
             update_open: flag("update_open", d.update_open),
             plugins_open: flag("plugins_open", d.plugins_open),
+            vis_open: flag("vis_open", d.vis_open),
             hidden_open: flag("hidden_open", d.hidden_open),
             fx_apple_open: flag("fx_apple_open", d.fx_apple_open),
             fx_au_open: flag("fx_au_open", d.fx_au_open),
@@ -238,10 +241,18 @@ mod tests {
         let p = ViewPrefs::parse(br#"{"scale": 0.85, "gap": null, "expanded": "ja", "accent": "rot", "bubbles": 0, "neu": 1, "lang": "fr"}"#);
         assert_eq!(p, ViewPrefs { scale: 0.85, ..d });
         let p = ViewPrefs::parse(
-            br#"{"lang": "de-AT", "app_open": true, "look_open": true, "update_open": false, "plugins_open": true, "hidden_open": true}"#,
+            br#"{"lang": "de-AT", "app_open": true, "look_open": true, "update_open": false, "plugins_open": true, "vis_open": true, "hidden_open": true}"#,
         );
-        let want =
-            ViewPrefs { lang: Some(Lang::De), app_open: true, look_open: true, update_open: false, plugins_open: true, hidden_open: true, ..d };
+        let want = ViewPrefs {
+            lang: Some(Lang::De),
+            app_open: true,
+            look_open: true,
+            update_open: false,
+            plugins_open: true,
+            vis_open: true,
+            hidden_open: true,
+            ..d
+        };
         assert_eq!(p, want);
         assert_eq!(ViewPrefs::parse(br#"{"lang": null, "update_open": "nein"}"#), d);
         // Plugin-Gruppen
@@ -279,6 +290,7 @@ mod tests {
             look_open: true,
             update_open: false,
             plugins_open: true,
+            vis_open: true,
             hidden_open: true,
             fx_apple_open: true,
             fx_au_open: false,

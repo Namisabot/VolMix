@@ -1,0 +1,32 @@
+[package]
+name = "volmix-visualizer"
+version = "0.8.1"
+edition = "2024"
+description = "VolMix-Visualizer: zeichnet MilkDrop-Presets mit der Engine Lactea auf den Desktop"
+
+[dependencies]
+volmix-core = { path = "../volmix-core" }
+# Die Engine: der Lactea-Zweig, den auch infrasonic nutzt (MIT oder Apache-2.0).
+lactea = { package = "infrasonic-lactea", version = "=0.2.3" }
+lactea-host = { package = "infrasonic-lactea-host", version = "=0.2.3" }
+lactea-render = { package = "infrasonic-lactea-render", version = "=0.2.3" }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl"] }
+pollster = "1"
+# ZIP-Archive mit Presets (src/archive.rs)
+miniz_oxide = "0.9"
+crc32fast = "1.5"
+log = "0.4"
+libc = "0.2.191"
+
+# Auf dem Mac zeichnet Metal.
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["metal"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSEnumerator", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSRunLoop", "NSString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindowLevel"] }
+
+# Unter Linux laufen die Tests mit Vulkan in Software (lavapipe); ohne Grafikkarte
+# überspringen sie das Zeichnen.
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }

@@ -141,6 +141,8 @@ function closeDrawers() {
   side.hidden = true;
   langList.hidden = true;
   langBtn.setAttribute("aria-expanded", "false");
+  visScreenList.hidden = true;
+  visScreenBtn.setAttribute("aria-expanded", "false");
   for (const r of rows.values()) {
     r.outList.hidden = true;
     r.outBtn.classList.remove("active");
@@ -172,6 +174,7 @@ moreBtn.addEventListener("click", () => {
   if (open) {
     loadLogin();
     if (view.plugins_open) loadPlugins(false);
+    if (view.vis_open) loadVis();
   }
   fitWindow(false);
 });
@@ -266,7 +269,7 @@ const LAVENDER = "#a993f0";
 const view = {
   scale: 1, gap: 10, expanded: false, accent: null, bubbles: true,
   lang: null, app_open: false, look_open: false, update_open: true, plugins_open: false, hidden_open: false,
-  fx_apple_open: false, fx_au_open: false, fx_vst3_open: false, fx_clap_open: false,
+  fx_apple_open: false, fx_au_open: false, fx_vst3_open: false, fx_clap_open: false, vis_open: false,
 };
 const bubblesBtn = document.getElementById("bubblesBtn");
 const appsToggle = document.getElementById("appsToggle");
@@ -464,6 +467,7 @@ const folds = [
   { prop: "look_open", toggle: document.getElementById("lookToggle"), body: document.getElementById("lookBody") },
   { prop: "update_open", toggle: document.getElementById("updateToggle"), body: document.getElementById("updateBody") },
   { prop: "plugins_open", toggle: document.getElementById("pluginToggle"), body: document.getElementById("pluginBody") },
+  { prop: "vis_open", toggle: document.getElementById("visToggle"), body: document.getElementById("visBody") },
   { prop: "hidden_open", toggle: document.getElementById("hiddenToggle"), body: document.getElementById("hiddenList") },
 ];
 function paintFolds() {
@@ -478,6 +482,8 @@ for (const f of folds) {
     if (!view.look_open) showWheel(false);
     if (!view.app_open) langList.hidden = true;
     if (f.prop === "plugins_open" && view.plugins_open) loadPlugins(false);
+    if (f.prop === "vis_open" && view.vis_open) loadVis();
+    if (!view.vis_open) visScreenList.hidden = true;
     paintFolds();
     saveView();
     fitWindow(false);
@@ -543,6 +549,9 @@ function repaintTexts() {
     if (!r.fxPick.hidden) paintFxPick(r);
   }
   paintPluginSettings();
+  paintVisBar();
+  paintVisNow();
+  paintVis();
   lastHidden = "";
   refresh();
 }
@@ -896,6 +905,8 @@ function loadPlugins(rescan) {
   return pluginsLoading;
 }
 
+// Das mitgelieferte Plugin „VolMix Visualizer“ (siehe volmix_core::vis::PLUGIN_ID)
+const VIS_PLUGIN = "clap:com.namisabot.volmix.visualizer";
 // Plugin-Format aus der Kennung („au:…“, „vst3:…“, „clap:…“) als kleines Schild.
 const FORMATS = { au: "AU", vst3: "VST3", clap: "CLAP" };
 function formatBadge(id) {
@@ -926,6 +937,12 @@ function pluginSwitch(p) {
   b.querySelector(".item-name").textContent = p.name;
   b.title = p.maker ? p.name + " · " + p.maker : p.name;
   setSwitch(b, p.enabled);
+  // Das mitgelieferte Visualizer-Plugin steht immer zur Wahl.
+  if (p.id === VIS_PLUGIN) {
+    b.disabled = true;
+    b.title = t("vis.pluginBuiltIn");
+    return b;
+  }
   b.addEventListener("click", async () => {
     p.enabled = !p.enabled;
     setSwitch(b, p.enabled);
@@ -1139,9 +1156,15 @@ function paintFx(r) {
     open.querySelector(".fx-name span").textContent = f.name;
     open.querySelector("small").textContent = f.maker;
     const status = { missing: t("plugins.missing"), failed: t("plugins.failed"), loading: t("plugins.loading") }[f.status];
-    open.title = (status || t("plugins.open", { name: f.name })) + (fx.length > 1 ? "\n" + t("plugins.reorderHint") : "");
+    // Das Visualizer-Plugin hat kein eigenes Fenster: Seine Einstellungen stehen in VolMix.
+    const own = f.id === VIS_PLUGIN ? t("vis.pluginOpen") : t("plugins.open", { name: f.name });
+    open.title = (status || own) + (fx.length > 1 ? "\n" + t("plugins.reorderHint") : "");
     open.disabled = f.status === "missing";
     open.addEventListener("click", async () => {
+      if (f.id === VIS_PLUGIN) {
+        openVisSettings();
+        return;
+      }
       try {
         await invoke("open_plugin", { key: a.key, id: f.id });
       } catch (e) {
@@ -1294,6 +1317,235 @@ function paintHidden(apps) {
   scheduleGlass();
 }
 
+// ---------- Visualizer: Bilder zur Musik auf dem Desktop ----------
+// Oben in der Ton-Bubble: voriges Preset, automatisch wechseln, nächstes Preset (nur zu
+// sehen, solange der Visualizer an ist). Alles andere steht in den Einstellungen unter
+// „Visualizer“. Rust speichert es in visualizer.json.
+const visBar = document.getElementById("visBar");
+const visPrev = document.getElementById("visPrev");
+const visAuto = document.getElementById("visAuto");
+const visNext = document.getElementById("visNext");
+const visNow = document.getElementById("visNow");
+const visScreenBtn = document.getElementById("visScreenBtn");
+const visScreenList = document.getElementById("visScreenList");
+const visScreenValue = document.getElementById("visScreenValue");
+const visCollectionBtn = document.getElementById("visCollectionBtn");
+const visCollectionHint = document.getElementById("visCollectionHint");
+const visFolderList = document.getElementById("visFolderList");
+// Schalter in den Einstellungen: Knopf und Name der Einstellung
+const VIS_SWITCHES = [
+  ["visOnBtn", "on"], ["visHdBtn", "hd"], ["visSaverBtn", "saver"], ["visBatteryBtn", "battery"],
+  ["visShowFpsBtn", "show_fps"], ["visUpdatesBtn", "updates"],
+].map(([id, key]) => ({ btn: document.getElementById(id), key }));
+// Regler: Name der Einstellung und wie der Wert daneben steht. „blend“ zählt in Zehntelsekunden.
+const VIS_SLIDERS = [
+  { id: "visSeconds", key: "seconds", text: (v) => (v ? t("vis.secondsValue", { n: v }) : t("vis.byHand")) },
+  { id: "visBlend", key: "blend", text: (v) => t("vis.secondsValue", { n: (v / 10).toLocaleString(uiLang) }) },
+  { id: "visFps", key: "fps", text: (v) => t("vis.fpsValue", { n: v }) },
+  { id: "visDelay", key: "delay_ms", text: (v) => t("vis.msValue", { n: v }) },
+].map((s) => ({ ...s, el: document.getElementById(s.id), val: document.getElementById(s.id + "Val") }));
+
+// Kurzer Stand aus get_state (jede Sekunde): { on, auto, preset, fps, percent }. „fps“ gibt
+// es nur mit „Bildrate anzeigen“ und solange das Bild zu sehen ist.
+let visNowState = null;
+// Alles für die Einstellungen (get_visualizer)
+let vis = null;
+const megabytes = (bytes) => Math.round(bytes / 1e6).toLocaleString(uiLang);
+
+function paintVisBar() {
+  const s = visNowState;
+  const on = !!(s && s.on);
+  if (visBar.hidden === on) {
+    visBar.hidden = !on;
+    scheduleGlass();
+  }
+  if (!on) return;
+  visAuto.classList.toggle("on", s.auto);
+  visAuto.setAttribute("aria-checked", String(s.auto));
+  const label = s.auto ? t("vis.autoOn") : t("vis.autoOff");
+  visAuto.title = label;
+  visAuto.setAttribute("aria-label", label);
+  visBar.title = s.preset ? t("vis.now", { name: s.preset }) : "";
+}
+function followVis(now) {
+  if (!now) return;
+  const before = visNowState;
+  if (!held("vis")) visNowState = now;
+  paintVisBar();
+  paintVisNow();
+  // Sammlung wird geladen oder ist gerade fertig: die Einstellungen zeigen den Fortschritt
+  if (vis && before && (before.percent ?? null) !== (now.percent ?? null)) loadVis();
+}
+function paintVisNow() {
+  const s = visNowState;
+  const name = s && s.on ? s.preset : "";
+  const fps = name && s.fps !== null && s.fps !== undefined ? " · " + t("vis.fpsValue", { n: s.fps }) : "";
+  visNow.textContent = name ? t("vis.now", { name }) + fps : "";
+  if (visNow.hidden === !!name) {
+    visNow.hidden = !name;
+    scheduleGlass();
+  }
+}
+async function stepPreset(dir) {
+  try { await invoke("visualizer_step", { dir }); } catch (e) { flashError(String(e)); }
+  refresh();
+}
+visPrev.addEventListener("click", () => stepPreset(-1));
+visNext.addEventListener("click", () => stepPreset(1));
+visAuto.addEventListener("click", () => {
+  if (!visNowState) return;
+  visNowState.auto = !visNowState.auto;
+  if (vis) vis.auto = visNowState.auto;
+  hold("vis");
+  paintVisBar();
+  send("vis", "set_visualizer", { change: { auto: visNowState.auto } });
+});
+
+// Klick auf das Visualizer-Plugin in der Kette einer App: Einstellungen › Visualizer.
+function openVisSettings() {
+  if (side.hidden) moreBtn.click();
+  if (!view.vis_open) document.getElementById("visToggle").click();
+  document.getElementById("visSection").scrollIntoView({ block: "nearest" });
+}
+
+function loadVis() {
+  return invoke("get_visualizer")
+    .then((v) => {
+      vis = v;
+      paintVis();
+    })
+    .catch((e) => flashError(String(e)));
+}
+function saveVis(change) {
+  Object.assign(vis, change);
+  if ("on" in change && visNowState) {
+    visNowState.on = change.on;
+    hold("vis");
+    paintVisBar();
+    paintVisNow();
+  }
+  paintVis();
+  send("vis", "set_visualizer", { change });
+}
+function paintVis() {
+  if (!vis) return;
+  for (const { btn, key } of VIS_SWITCHES) setSwitch(btn, !!vis[key]);
+  for (const s of VIS_SLIDERS) {
+    const v = Number(vis[s.key]) || 0;
+    if (!held(s.id)) s.el.value = v;
+    setFill(s.el, (v - s.el.min) / (s.el.max - s.el.min));
+    s.val.textContent = s.text(v);
+  }
+  // Bildschirm
+  visScreenValue.textContent = vis.screen || t("vis.screenMain");
+  visScreenBtn.setAttribute("aria-expanded", String(!visScreenList.hidden));
+  const screens = ["", ...(vis.screens || [])];
+  if (vis.screen && !screens.includes(vis.screen)) screens.push(vis.screen);
+  visScreenList.replaceChildren(
+    ...screens.map((name) => {
+      const b = document.createElement("button");
+      const current = name === (vis.screen || "");
+      b.className = "drawer-item sub" + (current ? " current" : "");
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(current));
+      b.innerHTML = `<span class="item-name"></span><span class="item-action">${current ? CHECK : ""}</span>`;
+      b.querySelector(".item-name").textContent = name || t("vis.screenMain");
+      b.addEventListener("click", () => {
+        visScreenList.hidden = true;
+        saveVis({ screen: name });
+        fitWindow(false);
+      });
+      return b;
+    }),
+  );
+  // Presets: mitgelieferte, große Sammlung, eigene Ordner
+  document.getElementById("visBuiltin").textContent = t("vis.builtin", { count: vis.builtin });
+  const c = vis.collection || {};
+  const loading = c.percent !== null && c.percent !== undefined;
+  const offer = c.offer;
+  let hint = "";
+  let button = "";
+  if (loading) hint = t("vis.collectionLoading", { percent: c.percent });
+  else if (c.installed) {
+    hint = t("vis.collectionInstalled", { count: c.installed.toLocaleString(uiLang) });
+    if (offer) button = t("vis.collectionUpdate");
+  } else if (offer) {
+    hint = t("vis.collectionOffer", { count: offer.presets.toLocaleString(uiLang), size: megabytes(offer.bytes) });
+    button = t("vis.collectionGet");
+  } else {
+    hint = c.error ? t("vis.collectionFailed") : t("vis.collectionNone");
+    button = t("vis.collectionLook");
+  }
+  visCollectionHint.textContent = hint;
+  visCollectionBtn.textContent = button;
+  visCollectionBtn.hidden = !button;
+  visCollectionBtn.classList.toggle("ok", !!offer && !loading);
+  visFolderList.replaceChildren(
+    ...(vis.folders || []).map((f) => {
+      const row = document.createElement("div");
+      row.className = "drawer-item compact folder-row";
+      row.innerHTML = `<span class="item-icon">${ICONS.folder}</span><span class="item-name"><span></span><span class="item-hint"></span></span>`;
+      const shown = f.shown || f.path;
+      row.querySelector(".item-name span").textContent = shown.split("/").pop() || shown;
+      row.querySelector(".item-hint").textContent = t("vis.folderCount", { count: f.presets, path: shown });
+      row.title = f.path;
+      const x = document.createElement("button");
+      x.className = "fx-mini remove";
+      x.innerHTML = ICONS.close;
+      x.title = t("plugins.removeFolder");
+      x.setAttribute("aria-label", t("plugins.removeFolder") + ": " + f.path);
+      x.addEventListener("click", async () => {
+        try {
+          vis = await invoke("remove_preset_folder", { path: f.path });
+          paintVis();
+        } catch (e) {
+          flashError(String(e));
+        }
+      });
+      row.append(x);
+      return row;
+    }),
+  );
+  scheduleGlass();
+}
+for (const { btn, key } of VIS_SWITCHES) {
+  btn.addEventListener("click", () => {
+    if (vis) saveVis({ [key]: !vis[key] });
+  });
+}
+for (const s of VIS_SLIDERS) {
+  s.el.addEventListener("input", () => {
+    if (!vis) return;
+    hold(s.id);
+    saveVis({ [s.key]: Number(s.el.value) });
+  });
+}
+visScreenBtn.addEventListener("click", () => {
+  visScreenList.hidden = !visScreenList.hidden;
+  paintVis();
+  fitWindow(false);
+});
+// Große Sammlung: nachsehen, laden oder auf die neuere wechseln (Rust entscheidet, was dran ist)
+visCollectionBtn.addEventListener("click", async () => {
+  try {
+    vis = await invoke("load_preset_collection");
+    paintVis();
+  } catch (e) {
+    flashError(String(e));
+  }
+});
+document.getElementById("visAddFolderBtn").addEventListener("click", async () => {
+  try {
+    const v = await invoke("add_preset_folder");
+    if (v) {
+      vis = v;
+      paintVis();
+    }
+  } catch (e) {
+    flashError(String(e));
+  }
+});
+
 // ---------- Daten holen ----------
 // Die Reihenfolge der Apps wird nur beim Öffnen übernommen. Solange das Fenster offen
 // ist, springen die Zeilen nicht (neue Apps kommen ans Ende).
@@ -1350,6 +1602,7 @@ async function refreshInner() {
   paintHidden(hidden);
   paintUpdate(snap.update);
   followPluginScan(snap.plugin_scan);
+  followVis(snap.visualizer);
   empty.hidden = snap.apps.length > 0;
   empty.textContent = hidden.length ? t("apps.allHidden") : t("apps.none");
   scheduleGlass();
@@ -1433,6 +1686,7 @@ Promise.all([
   paintVersion();
   refresh();
   loadPlugins(false);
+  loadVis();
   // Jede Sekunde aktualisieren, aber nur, solange das Fenster zu sehen ist.
   setInterval(() => {
     if (!document.hidden) refresh();

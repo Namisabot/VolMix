@@ -234,6 +234,19 @@ input[type="range"]:disabled { opacity: 0.4; }
 .fx-btn:hover, .fx-btn.active { opacity: 1; background: var(--hover); color: var(--text); }
 .fx-btn:focus-visible { opacity: 1; outline: 1.5px solid var(--lav); }
 .app .app-fx-pick { margin-top: 8px; }
+/* Visualizer: voriges Preset, automatisch, nächstes Preset oben in der Ton-Bubble, im Stil
+   des Puzzleteils */
+.vis-bar { display: flex; align-items: center; gap: 4px; margin-right: 4px; flex: none; }
+.vis-bar .fx-btn { width: 22px; height: 22px; border-radius: 6px; }
+.vis-bar .fx-btn svg { width: 16px; height: 16px; }
+.tile:hover .vis-bar .fx-btn { opacity: 0.85; }
+.vis-bar .fx-btn:hover { opacity: 1; }
+/* „Automatisch wechseln“ an: farbig, wie ein eigenes Ausgabegerät */
+.vis-bar .fx-btn.on { opacity: 1; color: var(--lav); }
+/* Regler mit längerem Namen (Visualizer) */
+.mini-row.wide .mini-name { width: 86px; }
+.mini-row.wide .pct { width: 48px; }
+.settings .drawer-item:disabled, .mini-row.off { opacity: 0.45; }
 .drawer-item.compact { padding: 4px 8px; }
 .drawer-item.compact .item-icon { width: 24px; height: 24px; }
 .drawer-item.compact .item-icon svg { width: 14px; height: 14px; }

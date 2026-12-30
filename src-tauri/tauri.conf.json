@@ -4,7 +4,8 @@
   "version": "0.8.1",
   "identifier": "com.namisabot.volmix",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../ui",
+    "beforeBundleCommand": "for d in . ..; do if [ -f \"$d/scripts/visualizer-plugin.sh\" ]; then exec bash \"$d/scripts/visualizer-plugin.sh\"; fi; done; echo 'scripts/visualizer-plugin.sh not found' >&2; exit 1"
   },
   "app": {
     "withGlobalTauri": true,
@@ -47,7 +48,8 @@
       "minimumSystemVersion": "14.2",
       "files": {
         "Resources/de.lproj": "../locales/macos/de.lproj",
-        "Resources/en.lproj": "../locales/macos/en.lproj"
+        "Resources/en.lproj": "../locales/macos/en.lproj",
+        "Resources/CLAP/VolMix Visualizer.clap": "../target/clap/VolMix Visualizer.clap"
       },
       "signingIdentity": "-",
       "hardenedRuntime": true,
