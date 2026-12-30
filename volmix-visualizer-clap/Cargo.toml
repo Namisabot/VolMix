@@ -1,0 +1,13 @@
+[package]
+name = "volmix-visualizer-clap"
+version = "0.8.1"
+edition = "2024"
+description = "VolMix Visualizer als CLAP-Plugin: reicht den Ton durch und schickt ihn an den Visualizer von VolMix"
+
+[lib]
+# cdylib: das Plugin selbst; rlib: für die Tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+clap-sys = "0.6"
+volmix-core = { path = "../volmix-core" }

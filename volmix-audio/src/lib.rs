@@ -23,6 +23,7 @@ mod check;
 mod clap;
 mod host;
 mod icon;
+mod listen;
 pub mod instance;
 mod mixer;
 mod plugin;

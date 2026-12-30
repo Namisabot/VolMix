@@ -2,7 +2,8 @@
 
 use std::ffi::CStr;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,8 +16,9 @@ use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 use volmix_core::device;
-use volmix_core::dsp::Route;
+use volmix_core::dsp::{self, Route};
 use volmix_core::fx::SharedChain;
+use volmix_core::visfeed::{self, Feed, Ring};
 
 use crate::ca::{self, check, CaError};
 
@@ -33,6 +35,10 @@ pub struct Shared {
     peak: AtomicU32,
     /// Frames völliger Stille am Eingang seit dem letzten Ton (bzw. seit dem Start).
     silent_frames: AtomicU64,
+    /// Soll der Audio-Thread den ausgegebenen Ton für den Visualizer mitschreiben?
+    monitor: AtomicBool,
+    /// Dorthin schreibt er ihn.
+    ring: Arc<Ring>,
 }
 
 impl Shared {
@@ -44,6 +50,8 @@ impl Shared {
             frames: AtomicU32::new(0),
             peak: AtomicU32::new(0),
             silent_frames: AtomicU64::new(0),
+            monitor: AtomicBool::new(false),
+            ring: Arc::new(Ring::for_feed()),
         })
     }
     pub fn set_gain(&self, gain: f32) {
@@ -52,7 +60,7 @@ impl Shared {
 }
 
 /// Der IOProc-Block: Zeitpunkte und Puffer, wie Core Audio sie übergibt.
-type IoBlock = dyn Fn(
+pub(crate) type IoBlock = dyn Fn(
     NonNull<AudioTimeStamp>,
     NonNull<AudioBufferList>,
     NonNull<AudioTimeStamp>,
@@ -73,9 +81,37 @@ pub struct AppTap {
     rate: f64,
     skip_in: usize,
     route: Route,
+    /// Schickt den ausgegebenen Ton an den Visualizer, solange der läuft.
+    feed: Option<Feed>,
 }
 
+/// Jede Umleitung ist für den Visualizer eine eigene Quelle.
+static NEXT_PART: AtomicU32 = AtomicU32::new(1);
+
 impl AppTap {
+    /// Den ausgegebenen Ton dieser App an den Visualizer schicken (an dessen Socket `to`)
+    /// oder damit aufhören. Das Mithören am ganzen Mac lässt umgeleitete Apps aus; so
+    /// kommen sie mit ihrer Lautstärke und ihren Plugins ins Bild.
+    pub fn feed_visualizer(&mut self, to: Option<&Path>) {
+        match to {
+            Some(to) if self.feed.is_none() => {
+                let part = visfeed::APP_PART | (NEXT_PART.fetch_add(1, Ordering::Relaxed) & !visfeed::APP_PART);
+                match Feed::with_ring(part, self.rate as u32, to.to_path_buf(), self.shared.ring.clone()) {
+                    Ok(feed) => {
+                        self.feed = Some(feed);
+                        self.shared.monitor.store(true, Ordering::Relaxed);
+                    }
+                    Err(e) => log::warn!("visualizer: cannot send an app's sound: {e}"),
+                }
+            }
+            None if self.feed.is_some() => {
+                self.shared.monitor.store(false, Ordering::Relaxed);
+                self.feed = None;
+            }
+            _ => {}
+        }
+    }
+
     /// Für den Fehlerbericht (ohne Gerätenamen und -kennungen).
     pub fn describe(&self) -> String {
         let sh = &self.shared;
@@ -104,18 +140,18 @@ impl AppTap {
 // Die Core-Audio-IDs sind einfache Zahlen; der Block wird nur von Core Audio aufgerufen.
 unsafe impl Send for AppTap {}
 
-fn ns(s: &CStr) -> Retained<NSString> {
+pub(crate) fn ns(s: &CStr) -> Retained<NSString> {
     NSString::from_str(s.to_str().unwrap())
 }
 
-fn dict(pairs: Vec<(&CStr, Retained<AnyObject>)>) -> Retained<NSDictionary<NSString, AnyObject>> {
+pub(crate) fn dict(pairs: Vec<(&CStr, Retained<AnyObject>)>) -> Retained<NSDictionary<NSString, AnyObject>> {
     let keys: Vec<Retained<NSString>> = pairs.iter().map(|(k, _)| ns(k)).collect();
     let key_refs: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
     let vals: Vec<Retained<AnyObject>> = pairs.into_iter().map(|(_, v)| v).collect();
     NSDictionary::from_retained_objects(&key_refs, &vals)
 }
 
-fn obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
+pub(crate) fn obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
     // Jede Objective-C-Instanz ist ein AnyObject.
     unsafe { Retained::cast_unchecked(r) }
 }
@@ -237,12 +273,14 @@ impl AppTap {
             rate,
             skip_in,
             route,
+            feed: None,
         })
     }
 }
 
 impl Drop for AppTap {
     fn drop(&mut self) {
+        self.shared.monitor.store(false, Ordering::Relaxed);
         unsafe {
             AudioDeviceStop(self.aggregate_id, self.io_proc);
             AudioDeviceDestroyIOProcID(self.aggregate_id, self.io_proc);
@@ -254,7 +292,7 @@ impl Drop for AppTap {
 
 /// Die Puffer einer AudioBufferList (leer bei Null-Zeiger).
 #[inline]
-unsafe fn buffers<'a>(list: *const AudioBufferList) -> &'a [AudioBuffer] {
+pub(crate) unsafe fn buffers<'a>(list: *const AudioBufferList) -> &'a [AudioBuffer] {
     if list.is_null() {
         return &[];
     }
@@ -266,7 +304,7 @@ unsafe fn buffers<'a>(list: *const AudioBufferList) -> &'a [AudioBuffer] {
 /// Zeiger auf die Samples eines Puffers und ihre Anzahl; `None` bei fehlenden oder
 /// falsch ausgerichteten Daten.
 #[inline]
-fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
+pub(crate) fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
     let ptr = b.mData as *mut f32;
     (!ptr.is_null() && ptr.is_aligned()).then_some((ptr, b.mDataByteSize as usize / size_of::<f32>()))
 }
@@ -313,4 +351,17 @@ unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferLis
     });
     let end = chain.render_all(inputs, outputs, skip_in, route, start, target);
     sh.current.store(end.to_bits(), Ordering::Relaxed);
+    if sh.monitor.load(Ordering::Relaxed) {
+        // Was eben ausgegeben wurde, für den Visualizer.
+        let written = || {
+            unsafe { buffers(output) }.iter().map(|b| {
+                let data: &[f32] = match samples_ptr(b) {
+                    Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },
+                    None => &[],
+                };
+                (data, b.mNumberChannels as usize)
+            })
+        };
+        sh.ring.write_pair(dsp::find_channel(written(), route.out_l), dsp::find_channel(written(), route.out_r));
+    }
 }

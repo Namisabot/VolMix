@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["volmix-core", "volmix-audio", "src-tauri"]
+members = ["volmix-core", "volmix-audio", "volmix-visualizer", "volmix-visualizer-clap", "src-tauri"]
 exclude = ["fuzz"]
 
 [profile.release]

@@ -19,6 +19,8 @@ pub mod report;
 pub mod setting;
 pub mod update;
 pub mod view;
+pub mod vis;
+pub mod visfeed;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;

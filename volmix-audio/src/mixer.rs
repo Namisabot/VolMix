@@ -4,13 +4,27 @@
 use volmix_core::mixer::{AppInfo, HiddenApp, PluginList};
 use volmix_core::setting::{Output, Store};
 
+use std::time::{Duration, Instant};
+
+use volmix_core::mixer::TapHandle;
+use volmix_core::visfeed;
+
 use crate::backend::CaBackend;
+use crate::listen::{self, ListenTap};
 use crate::system::{self, OutputState};
 use crate::{ca, instance};
 
 pub struct Mixer {
     inner: volmix_core::mixer::Mixer<CaBackend>,
+    /// Läuft der Visualizer? Dann bekommt er den Ton des ganzen Macs.
+    visualizer: bool,
+    listen: Option<ListenTap>,
+    /// Wann das Mithören zuletzt nicht ging (dann wird nicht jede Sekunde neu versucht)
+    listen_failed: Option<Instant>,
 }
+
+/// Nach einem Fehler beim Mithören so lange warten bis zum nächsten Versuch.
+const LISTEN_RETRY: Duration = Duration::from_secs(10);
 
 impl Default for Mixer {
     fn default() -> Self {
@@ -31,14 +45,64 @@ impl Mixer {
                 instance::BUNDLE_ID,
             )
         });
-        Self { inner }
+        Self { inner, visualizer: false, listen: None, listen_failed: None }
+    }
+
+    /// Den Visualizer mit Ton versorgen oder damit aufhören.
+    pub fn set_visualizer(&mut self, on: bool) {
+        if on != self.visualizer {
+            self.visualizer = on;
+            self.listen_failed = None;
+            objc2::rc::autoreleasepool(|_| self.feed_visualizer());
+        }
+    }
+
+    /// Passt das Mithören an: am ganzen Mac ohne VolMix selbst und ohne die umgeleiteten
+    /// Apps; deren Ton schicken die Umleitungen, so wie man ihn hört.
+    fn feed_visualizer(&mut self) {
+        let socket = if self.visualizer { visfeed::default_socket() } else { None };
+        for tap in self.inner.taps_mut() {
+            tap.feed_visualizer(socket.as_deref());
+        }
+        let Some(socket) = socket else {
+            self.listen = None;
+            return;
+        };
+        let mut exclude: Vec<u32> = self.inner.taps().flat_map(|t| t.objects().iter().copied()).chain(listen::own_object()).collect();
+        exclude.sort_unstable();
+        exclude.dedup();
+        let output_uid = ca::default_output_device().and_then(ca::device_uid).unwrap_or_default();
+        if self.listen.as_ref().is_some_and(|l| l.exclude == exclude && l.output_uid == output_uid) {
+            return;
+        }
+        // Erst den alten Tap weg, dann den neuen.
+        self.listen = None;
+        if output_uid.is_empty() || self.listen_failed.is_some_and(|at| at.elapsed() < LISTEN_RETRY) {
+            return;
+        }
+        match ListenTap::new(&exclude, &output_uid, &socket) {
+            Ok(tap) => {
+                log::info!("visualizer: listening to the whole Mac, leaving out {} processes", exclude.len());
+                self.listen = Some(tap);
+                self.listen_failed = None;
+            }
+            Err(e) => {
+                log::warn!("visualizer: cannot listen to the whole Mac: {e}");
+                self.listen_failed = Some(Instant::now());
+            }
+        }
     }
 
     /// Prozessliste neu einlesen und Umleitungen an Einstellungen und Ausgabegerät
     /// anpassen. Etwa einmal pro Sekunde aufrufen.
     pub fn refresh(&mut self) {
         // Eigener Autorelease-Pool, weil wir in einem Hintergrund-Thread laufen.
-        objc2::rc::autoreleasepool(|_| self.inner.refresh());
+        objc2::rc::autoreleasepool(|_| {
+            self.inner.refresh();
+            if self.visualizer {
+                self.feed_visualizer();
+            }
+        });
     }
 
     pub fn apps(&self) -> Vec<AppInfo> {
@@ -182,6 +246,7 @@ impl Mixer {
     /// Vor dem Beenden: Plugin-Einstellungen sichern, speichern und alle Umleitungen
     /// sauber entfernen.
     pub fn shutdown(&mut self) {
+        self.listen = None;
         objc2::rc::autoreleasepool(|_| self.inner.shutdown());
     }
 }

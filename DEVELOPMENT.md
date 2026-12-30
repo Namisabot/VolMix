@@ -9,10 +9,13 @@ install it is in the [README](README.md).
 | --- | --- |
 | `volmix-core/` | The logic without any macOS code: which apps appear, when sound is routed, sound math, plugin chains, saving, window placement. Fully tested. |
 | `volmix-audio/` | The macOS side (Core Audio taps, devices, app icons, Audio Unit, VST3 and CLAP plugins) |
+| `volmix-visualizer/` | The Visualizer's picture: preset lists, reading presets from folders and ZIP archives, drawing with lactea and wgpu, and the helper process with its window on the desktop |
+| `volmix-visualizer-clap/` | The CLAP plugin "VolMix Visualizer", which sends one app's sound to the helper |
 | `src-tauri/` | The menu bar app (Tauri 2) |
 | `ui/` | The interface (HTML/CSS/JavaScript) |
 | `locales/` | All texts of the interface, one file per language (`de.json`, `en.json`) |
 | `fuzz/` | Random tests (fuzzing) for `volmix-core`, with its own Cargo workspace |
+| `scripts/` | `visualizer-plugin.sh` builds the Visualizer's CLAP plugin as a bundle for the app |
 | `.github/` | Workflows, Dependabot, Codecov and the texts for releases |
 
 ## Texts and languages
@@ -89,6 +92,48 @@ A new format needs an adapter like these that returns `PluginInfo` from a scan a
 `Loaded { effect, control }` for a `Slot`; the backend sends each id to the right
 adapter by its prefix.
 
+## Visualizer
+
+The picture is drawn by a second process, so a graphics problem or a preset that hangs
+can't stop the mixer: VolMix starts its own program again with `--volmix-visualizer`
+(`volmix-visualizer/src/helper.rs`).
+
+- **The helper** opens a borderless window one level below the desktop icons
+  (`desktop.rs`), draws MilkDrop presets into it with
+  [lactea](https://github.com/FionaPreroll/lactea) on wgpu/Metal (`render.rs`) and
+  pumps the AppKit events itself. VolMix sends commands as JSON lines on the helper's
+  standard input (`vis::Command`: `draw`, `sources`, `step`, `quit`), the helper
+  answers with status lines on its standard output (`vis::Status`) and logs to
+  standard error, which VolMix copies into its own log. The helper ends when its input
+  closes. `src-tauri/src/vis.rs` watches it and starts it again with growing pauses
+  (`vis::Restarts`).
+- **The sound** reaches the helper as small packets on a Unix datagram socket,
+  `~/Library/Caches/VolMix/visualizer.sock` (`volmix-core/src/visfeed.rs`). Every
+  sender has a source id: `MASTER` for the sound of the whole Mac, ids from `APP_PART`
+  for apps VolMix plays itself, all others for instances of the plugin. `visfeed::Mix`
+  takes the plugin's sources while one of them sends and otherwise adds up the others.
+  The audio thread only writes into a ring; a thread of its own sends the packets.
+- **The whole Mac:** while the Visualizer is on, `volmix-audio/src/listen.rs` holds a
+  global tap that does not mute anything and leaves out VolMix itself and every app
+  VolMix already routes. Those apps send what VolMix plays for them instead (after
+  plugins and volume, `AppTap::feed_visualizer`), so nothing counts twice and the
+  picture follows what is heard.
+- **The plugin** (`volmix-visualizer-clap`, id `com.namisabot.volmix.visualizer`)
+  passes the sound through and sends a copy to the socket.
+  `scripts/visualizer-plugin.sh` builds it and puts it together as
+  `target/clap/VolMix Visualizer.clap`; `tauri.conf.json` runs the script before
+  bundling (`beforeBundleCommand`) and copies the bundle to
+  `VolMix.app/Contents/Resources/CLAP/`, where the plugin search looks first
+  (`scan::bundled_dir`). It is always switched on in the plugin list.
+- **Presets:** 24 are compiled in (`volmix-visualizer/assets/presets`, see
+  `assets/NOTICE.md`). The large collection is a ZIP from the releases of lactea;
+  `src-tauri/src/vis.rs` downloads it on request, checks size and SHA-256 against the
+  index and keeps it packed: `archive.rs` reads single presets from the ZIP.
+- `archive.rs`, `collections.rs` and parts of `render.rs` and `desktop.rs` are taken
+  from [infrasonic](https://github.com/FionaPreroll/infrasonic) (GPL-3.0-only there)
+  with its author's permission and adapted; each file says so at its top. lactea is
+  under MIT or Apache-2.0.
+
 ## Log and bug report
 
 - `volmix-core/src/journal.rs`: the log. Messages come through the `log` crate
@@ -145,6 +190,12 @@ real apps and audio devices it uses a simulated environment there (feature `test
   The macOS side has a few unit tests of its own (plugin ids, plugin search, VST3
   settings format); they only run on a Mac (`cargo test -p volmix-audio --lib`), in
   `build.yml`.
+- **Visualizer:** `volmix-visualizer` and `volmix-visualizer-clap` have unit tests of
+  their own that really draw: on Linux (`tests.yml`) with Vulkan in software (lavapipe,
+  package `mesa-vulkan-drivers`), on the Mac (`build.yml`) with Metal. Without any
+  graphics the drawing tests skip themselves, unless `VOLMIX_NEED_GPU` is set, as in
+  the workflows. After the build, `build.yml` checks that the plugin is in the app and
+  found by the plugin search, and runs the helper of the finished app for 8 seconds.
 - **Start test:** every change is built on a Mac. The finished app is started there
   as a trial and may use at most 20 % CPU while idle.
 - **Plugin check:** after the start test, `build.yml` runs
@@ -170,6 +221,7 @@ real apps and audio devices it uses a simulated environment there (feature `test
 
 ```sh
 cargo test -p volmix-core --features testing                     # unit tests
+cargo test -p volmix-visualizer -p volmix-visualizer-clap        # Visualizer
 SOAK_SECONDS=300 cargo test --release -p volmix-core --features testing \
   --test soak -- --ignored --nocapture                           # soak test, 5 minutes
 cd fuzz && cargo +nightly fuzz run mixer_events                   # fuzzing
@@ -182,7 +234,7 @@ The soak test prints a `SOAK_SEED` at the start. With the same number
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | every change on `main`, every pull request | Unit tests with coverage (at least 90 %), results to Codecov |
+| `tests.yml` | every change on `main`, every pull request | Unit tests with coverage (at least 90 %), results to Codecov; the Visualizer's tests, drawing in software |
 | `build.yml` | every change on `main`, every pull request, by button, tag `v…` | Build on a Mac, test the logic, start test. Then, depending on the trigger, publish a test version or a release (see below). |
 | `long-tests.yml` | Mondays 00:30 UTC and by button | Fuzzing (10 minutes per target by default) and soak test (20 minutes by default). Test cases that were found are kept and reused next time. |
 | `codeql.yml` | every change on `main`, every pull request, Mondays | Security checks for Rust (on an Intel Mac, which GitHub has more of), JavaScript and the workflows themselves |
@@ -211,7 +263,8 @@ raise it together with the `tauri` crate.
   automatic updates sort every test version correctly between the official versions.
 - **Publishing a new version:**
   1. Raise the version number in `src-tauri/tauri.conf.json` and in the
-     `Cargo.toml` of `volmix-core`, `volmix-audio` and `src-tauri`
+     `Cargo.toml` of `volmix-core`, `volmix-audio`, `volmix-visualizer`,
+     `volmix-visualizer-clap` and `src-tauri`
      (then `cargo update -w`, and in `fuzz/` `cargo update -p volmix-core`).
   2. Update the "What's new" section in `.github/release-notes.md`.
   3. Under Actions → "VolMix bauen" → "Run workflow", start the workflow. The release
