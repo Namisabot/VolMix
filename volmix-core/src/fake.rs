@@ -2,7 +2,7 @@
 //! macOS. Benutzt von den Unit-Tests, dem Dauertest (Soak) und den Zufallstests (Fuzz).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -60,9 +60,15 @@ pub struct FakeTap {
     chain: Arc<SharedChain>,
     feed: Arc<Feed>,
     silence_ms: AtomicU64,
+    heard: AtomicBool,
 }
 
 impl FakeTap {
+    /// Ob schon Ton angekommen ist (ohne Erlaubnis für den Ton anderer Apps: nie).
+    pub fn set_heard(&self, heard: bool) {
+        self.heard.store(heard, Ordering::Relaxed);
+    }
+
     /// Wie lange schon nur Stille ankommt (als hinge der Ton bei macOS).
     pub fn set_silence(&self, d: Duration) {
         self.silence_ms.store(d.as_millis() as u64, Ordering::Relaxed);
@@ -214,6 +220,9 @@ impl TapHandle for FakeTap {
     fn silence(&self) -> Option<Duration> {
         Some(Duration::from_millis(self.silence_ms.load(Ordering::Relaxed)))
     }
+    fn heard(&self) -> Option<bool> {
+        Some(self.heard.load(Ordering::Relaxed))
+    }
 }
 
 impl Drop for FakeTap {
@@ -264,6 +273,8 @@ pub struct FakeBackend {
     next_object: u32,
     /// Wer welchen Prozess gestartet hat (PID → Eltern-PID).
     pub parents: HashMap<i32, i32>,
+    /// Kein Zugriff auf den Ton anderer Apps (siehe [`FakeBackend::set_no_access`]).
+    no_access: bool,
 }
 
 impl Default for FakeBackend {
@@ -308,7 +319,14 @@ impl FakeBackend {
             elapsed: Duration::ZERO,
             next_object: 1000,
             parents: HashMap::new(),
+            no_access: false,
         }
+    }
+
+    /// macOS gibt VolMix (k)einen Zugriff auf den Ton anderer Apps: Neue Umleitungen
+    /// bekommen dann nur Stille, ohne Fehler.
+    pub fn set_no_access(&mut self, no_access: bool) {
+        self.no_access = no_access;
     }
 
     /// Eine langsame Suche ist fertig.
@@ -452,6 +470,7 @@ impl Backend for FakeBackend {
             chain: chain.clone(),
             feed: feed.clone(),
             silence_ms: AtomicU64::new(0),
+            heard: AtomicBool::new(!self.no_access),
         })
     }
 

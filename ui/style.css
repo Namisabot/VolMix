@@ -302,6 +302,9 @@ body.cmd .fx-item, body.cmd .fx-item button { cursor: grab; }
 
 .empty { color: var(--text-2); text-align: center; padding: 22px 16px; line-height: 1.5; }
 .error { color: var(--danger); font-size: 12px; }
+.error #errorText { white-space: pre-line; }
+.error .access-btn { display: block; margin-top: 8px; color: var(--text); }
+.error .access-btn[hidden] { display: none; }
 
 /* Kleiner Pfeil unten in der Ton-Bubble: klappt die App-Liste ein und aus */
 .toggle {
