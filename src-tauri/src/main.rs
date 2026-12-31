@@ -43,6 +43,8 @@ fn apply_language(choice: Option<Lang>) {
 struct Snapshot {
     output: OutputState,
     apps: Vec<AppInfo>,
+    /// Plugins am Master (Bubble „Ton“)
+    master: volmix_core::mixer::MasterFx,
     /// Ausgeblendete Apps (für das ⋯-Menü)
     hidden: Vec<HiddenApp>,
     error: Option<String>,
@@ -115,6 +117,7 @@ async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Update
     Ok(Snapshot {
         output: m.output(),
         apps: m.apps(),
+        master: m.master_fx(),
         hidden: m.hidden_apps(),
         error: m.error(),
         update,

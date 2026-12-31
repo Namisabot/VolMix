@@ -221,6 +221,15 @@ jobs:
           cat plugin-check.md
           cat plugin-check.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Master-Prüfung (Umleitung für den Ton des ganzen Macs)
+        # Nur zur Information: Ob hier Ton ankommt, hängt vom Rechner bei GitHub ab
+        # (Ausgabegerät, Erlaubnis für die Tonaufnahme).
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          cargo run --release -p volmix-audio --example master_check | tee master-check.md
+          cat master-check.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Ergebnis einsammeln
         run: |
           mkdir -p out

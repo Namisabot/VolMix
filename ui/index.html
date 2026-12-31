@@ -173,6 +173,8 @@
           <div class="tile-title" data-i18n="sound.title"></div>
           <div class="tile-sub" id="deviceName">–</div>
         </div>
+        <!-- Puzzleteil: Plugins für alles, was über die Systemausgabe läuft -->
+        <button id="masterFxBtn" class="round" aria-expanded="false"></button>
         <button id="deviceBtn" class="round" data-i18n-title="sound.chooseDevice" data-i18n-label="sound.chooseDevice"></button>
         <button id="moreBtn" class="round" data-i18n-title="settings.title" data-i18n-label="settings.title" aria-expanded="false">
           <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>
@@ -184,6 +186,8 @@
         <span id="outPct" class="pct">–</span>
       </div>
       <div id="deviceList" class="drawer" hidden></div>
+      <div id="masterFxPick" class="drawer app-fx-pick" hidden></div>
+      <div id="masterFxList" class="fx-list" hidden></div>
       <!-- Kleiner Pfeil unten in der Bubble: klappt die App-Liste ein und aus -->
       <button id="appsToggle" class="toggle" aria-expanded="false">
         <svg viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>

@@ -46,6 +46,20 @@ adapter per format (Audio Unit, VST3, CLAP).
   and when an app or VolMix quits. The VST3/CLAP search runs in the background: the
   mixer picks up new results at the start of each pass, and while it runs, plugins
   that weren't found yet show "Loading" instead of "No longer on this Mac".
+- **Plugins on the master** (the Sound bubble) have the key `volmix:master` in the same
+  places as an app's plugins. While one is switched on, `MasterTap`
+  (`volmix-audio/src/tap.rs`) taps the whole Mac except VolMix itself (otherwise it
+  would hear its own output), the apps that have a tap of their own, and processes that
+  only play on other devices. Those app taps don't play their sound themselves then:
+  they pass it through a small ring buffer (`Feed`) to the master, where `Bus`
+  (`volmix-core/src/bus.rs`) adds everything up before the master's plugins. This adds
+  about one or two buffers of delay for those apps. If the master doesn't read, an app
+  tap plays directly again, so an app never goes silent because of it. The list of
+  processes to leave out is changed in place (`kAudioTapPropertyDescription`, read back
+  to be sure); if that fails, the tap is rebuilt. A running device keeps the Mac awake,
+  so after 30 seconds without sound the master stops and waits for the next sound
+  (`kAudioAggregateDeviceTapAutoStartKey`), unless an app tap needs it. The rules are in
+  `Mixer::sync_master`.
 - `volmix-audio/src/plugin.rs`: the Audio Unit adapter. Finds effects with
   `AVAudioUnitComponentManager` (Apple silicon only), loads them with
   `AUAudioUnit`, renders stereo 32-bit float through the `renderBlock` (the input bus
@@ -161,6 +175,9 @@ real apps and audio devices it uses a simulated environment there (feature `test
   the `release` environment and with read-only rights, because it builds code from
   outside. The result is shown in the summary of the run; it is for
   information only and doesn't stop the build.
+- **Master check:** `cargo run --release -p volmix-audio --example master_check` tries
+  the master's tap with real Core Audio and a quiet test tone (start, changing it in
+  place, an app tap feeding it, resting). `build.yml` runs it for information only.
 - **Soak test:** simulates long running times with many random events (apps start
   and quit, sound, sliders, device changes, plugins added, removed, broken or
   uninstalled, errors) and checks all rules after every step.

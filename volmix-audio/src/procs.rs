@@ -1,11 +1,13 @@
 //! Ton-Prozesse und geöffnete Apps von macOS abfragen. Das Zusammenfassen zu Apps
 //! und „System“ übernimmt volmix-core.
 
+use std::ptr::NonNull;
+
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_audio::*;
 use volmix_core::grouping::ProcInfo;
 
-use crate::ca;
+use crate::ca::{self, CaError};
 
 unsafe extern "C" {
     /// Liefert die "verantwortliche" PID, also z. B. Chrome für einen Chrome-Helper
@@ -31,6 +33,49 @@ pub fn list_processes() -> Vec<ProcInfo> {
             let running: u32 =
                 ca::get(id, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal).unwrap_or(0);
             Some(ProcInfo { object_id: id, pid, bundle_id, running_output: running != 0 })
+        })
+        .collect()
+}
+
+/// Das Prozess-Objekt von VolMix selbst.
+pub fn own_object() -> Result<AudioObjectID, CaError> {
+    object_of(std::process::id() as i32)
+}
+
+/// Das Prozess-Objekt zu einer PID.
+pub fn object_of(pid: i32) -> Result<AudioObjectID, CaError> {
+    let mut a = ca::addr(kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal);
+    let mut object: AudioObjectID = 0;
+    let mut size = size_of::<AudioObjectID>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            kAudioObjectSystemObject as AudioObjectID,
+            NonNull::from(&mut a),
+            size_of::<i32>() as u32,
+            (&raw const pid).cast(),
+            NonNull::from(&mut size),
+            NonNull::from(&mut object).cast(),
+        )
+    };
+    let what = "kAudioHardwarePropertyTranslatePIDToProcessObject";
+    ca::check(what, status)?;
+    if object == 0 { Err(CaError { what, status: kAudioHardwareBadObjectError as ca::OSStatus }) } else { Ok(object) }
+}
+
+/// Prozess-Objekte, die Ton ausgeben, aber nur auf anderen Geräten als `output_uid`.
+pub fn playing_elsewhere(output_uid: &str) -> Vec<AudioObjectID> {
+    let Ok(output) = ca::device_by_uid(output_uid) else { return Vec::new() };
+    let ids: Vec<AudioObjectID> = ca::get_vec(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyProcessObjectList,
+        kAudioObjectPropertyScopeGlobal,
+    )
+    .unwrap_or_default();
+    ids.into_iter()
+        .filter(|&id| {
+            let running: u32 = ca::get(id, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal).unwrap_or(0);
+            let devices: Vec<AudioObjectID> = ca::get_vec(id, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput).unwrap_or_default();
+            running != 0 && !devices.is_empty() && !devices.contains(&output)
         })
         .collect()
 }
