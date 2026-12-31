@@ -223,12 +223,36 @@ jobs:
 
       - name: Master-Prüfung (Umleitung für den Ton des ganzen Macs)
         # Nur zur Information: Ob hier Ton ankommt, hängt vom Rechner bei GitHub ab
-        # (Ausgabegerät, Erlaubnis für die Tonaufnahme).
+        # (Ausgabegerät, Erlaubnis für die Tonaufnahme). Ohne Erlaubnis wartet Core Audio
+        # auf eine Antwort, die hier niemand geben kann; darum trägt der Schritt sie auf
+        # diesem Wegwerf-Rechner für die Prüfung selbst ein (alle Programme, von denen sie
+        # gestartet wird, denn eins davon hält macOS für zuständig).
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         timeout-minutes: 5
         run: |
-          cargo run --release -p volmix-audio --example master_check | tee master-check.md
+          cargo build --release -p volmix-audio --example master_check
+          CHECK="$PWD/target/release/examples/master_check"
+          allow() {
+            for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('kTCCServiceAudioCapture', '$1', 1, 2, 4, 1, 'UNUSED', 0, strftime('%s', 'now'));" || true
+            done
+          }
+          allow "$CHECK"
+          P=$$
+          while [ "$P" -gt 1 ]; do
+            EXE=$(ps -o comm= -p "$P"); echo "gestartet von: $EXE"
+            case "$EXE" in /*) allow "$EXE" ;; esac
+            P=$(ps -o ppid= -p "$P" | tr -d ' ')
+          done
+          "$CHECK" > master-check.md & PID=$!
+          for _ in $(seq 120); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
+          kill -9 "$PID" 2>/dev/null && echo "- ⚠ nach 2 Minuten abgebrochen" >> master-check.md || true
+          wait "$PID" || echo "- ⚠ Rückgabewert $?" >> master-check.md
+          cat master-check.md
           cat master-check.md >> "$GITHUB_STEP_SUMMARY"
+          echo "--- Erlaubnis und Core Audio im Systemprotokoll"
+          log show --last 3m --style compact --predicate '(process == "tccd" AND eventMessage CONTAINS "AudioCapture") OR (process == "coreaudiod" AND messageType >= 16)' 2>/dev/null | cut -c1-300 | head -80 || true
 
       - name: Ergebnis einsammeln
         run: |

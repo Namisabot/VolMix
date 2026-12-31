@@ -6,7 +6,8 @@
 #[cfg(target_os = "macos")]
 fn main() {
     println!("### Master-Prüfung\n");
-    volmix_audio::check_master(|line| println!("- {line}"));
+    let start = std::time::Instant::now();
+    volmix_audio::check_master(|line| println!("- [{:.1} s] {line}", start.elapsed().as_secs_f64()));
 }
 
 #[cfg(not(target_os = "macos"))]
