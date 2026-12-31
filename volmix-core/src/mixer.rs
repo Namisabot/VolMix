@@ -609,8 +609,7 @@ impl<B: Backend> Mixer<B> {
         let plugins = self
             .plugins
             .iter()
-            // Das mitgelieferte Visualizer-Plugin steht immer zur Wahl.
-            .map(|p| PluginEntry { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), enabled: p.id == crate::vis::PLUGIN_ID || enabled.contains(&p.id) })
+            .map(|p| PluginEntry { id: p.id.clone(), name: p.name.clone(), maker: p.maker.clone(), enabled: enabled.contains(&p.id) })
             .collect();
         PluginList {
             remember: self.store.fx().remember,
@@ -1073,15 +1072,6 @@ impl<B: Backend> Mixer<B> {
         self.taps.get(key)
     }
 
-    /// Alle Umleitungen, die gerade laufen.
-    pub fn taps(&self) -> impl Iterator<Item = &B::Tap> {
-        self.taps.values()
-    }
-
-    pub fn taps_mut(&mut self) -> impl Iterator<Item = &mut B::Tap> {
-        self.taps.values_mut()
-    }
-
     /// Spielt gerade eine App Ton ab, die VolMix leiser oder stumm stellt (auch eine
     /// ausgeblendete)? Dann wäre ein Neustart von VolMix kurz laut zu hören.
     pub fn busy(&self) -> bool {
@@ -1288,18 +1278,6 @@ mod tests {
         m.set_muted("quiet.app", true);
         let report = m.diagnostics();
         assert!(report.contains("### Quiet (quiet.app)\nvolume 100 %, muted: yes, playing: yes, processes: 1, own output: not connected, hidden: no\nrouting: off\nrouting failures: 1\nerror: "), "{report}");
-    }
-
-    #[test]
-    fn the_visualizer_plugin_is_always_offered() {
-        let mut b = FakeBackend::new();
-        b.plugins.push(PluginInfo { id: crate::vis::PLUGIN_ID.into(), name: "VolMix Visualizer".into(), maker: "VolMix".into() });
-        let mut m = mixer(b);
-        let enabled: Vec<String> = m.plugins(false).plugins.into_iter().filter(|p| p.enabled).map(|p| p.id).collect();
-        assert_eq!(enabled, [crate::vis::PLUGIN_ID]);
-        // Abschalten lässt es sich nicht.
-        m.set_plugin_enabled(crate::vis::PLUGIN_ID, false);
-        assert!(m.plugins(false).plugins.iter().any(|p| p.id == crate::vis::PLUGIN_ID && p.enabled));
     }
 
     #[test]
@@ -1677,8 +1655,6 @@ mod tests {
         m.backend_mut().output_uid = "Kopfhörer".into();
         m.refresh();
         assert_eq!(m.tap("a.app").unwrap().output_uid(), "Kopfhörer");
-        assert_eq!(m.taps().map(|t| t.objects().len()).collect::<Vec<_>>(), [2]);
-        assert_eq!(m.taps_mut().count(), 1);
         assert_eq!(m.backend().attempts_for("a.app"), 3);
         assert_eq!(m.backend().live_taps(), 1);
 

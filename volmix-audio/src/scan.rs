@@ -125,14 +125,6 @@ pub fn state() -> PluginScan {
     }
 }
 
-/// Der Ordner mit den Plugins, die im App-Bundle stecken (Contents/Resources/CLAP), wenn
-/// VolMix aus einem Bundle läuft.
-pub fn bundled_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?.parent()?.join("Resources/CLAP");
-    dir.is_dir().then_some(dir)
-}
-
 /// Wo gesucht wird: die Standardordner von macOS, `CLAP_PATH` und die eigenen Ordner.
 /// Bei jedem Ordner steht, welche Formate dort gesucht werden.
 pub fn search_dirs(own: &[String]) -> Vec<(PathBuf, Vec<Format>)> {
@@ -146,8 +138,6 @@ pub fn search_dirs(own: &[String]) -> Vec<(PathBuf, Vec<Format>)> {
             .collect()
     };
     let mut dirs: Vec<(PathBuf, Vec<Format>)> = Vec::new();
-    // Was VolMix selbst mitbringt (das Visualizer-Plugin), zuerst.
-    dirs.extend(bundled_dir().map(|d| (d, vec![Format::Clap])));
     dirs.extend(lib("VST3").into_iter().map(|d| (d, vec![Format::Vst3])));
     dirs.extend(lib("CLAP").into_iter().map(|d| (d, vec![Format::Clap])));
     // CLAP-Standard: weitere Ordner in der Umgebungsvariable CLAP_PATH

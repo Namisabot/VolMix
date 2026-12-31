@@ -4,7 +4,6 @@ mod glass;
 mod login;
 mod update;
 mod view;
-mod vis;
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
@@ -53,8 +52,6 @@ struct Snapshot {
     remember_outputs: bool,
     /// Stand der Plugin-Suche (die Oberfläche holt die Liste neu, wenn er sich ändert)
     plugin_scan: volmix_core::mixer::PluginScan,
-    /// Visualizer: an oder aus, Preset auf dem Bildschirm, Fortschritt beim Laden der Sammlung
-    visualizer: Value,
 }
 
 /// Mixer sperren. Ist zuvor etwas schiefgegangen (Panik), wird trotzdem weitergearbeitet.
@@ -77,7 +74,6 @@ fn lock_for(m: &Mutex<Mixer>, max: Duration) -> Option<MutexGuard<'_, Mixer>> {
 
 /// VolMix neu starten (nach einem Update): Umleitungen sauber entfernen, dann neu starten.
 pub fn restart_app(app: &AppHandle) {
-    app.state::<vis::Visualizer>().quit();
     let mixer = app.state::<AppState>().mixer.clone();
     if let Some(mut m) = lock_for(&mixer, Duration::from_secs(2)) {
         m.shutdown();
@@ -95,7 +91,6 @@ pub fn audio_busy(app: &AppHandle) -> bool {
 /// Läuft im Hintergrund und hat eine Notbremse, damit das Beenden nie hängen bleibt.
 fn quit_app(app: &AppHandle) {
     log::info!("quit");
-    app.state::<vis::Visualizer>().quit();
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::spawn(|| {
@@ -114,9 +109,8 @@ fn quit_app(app: &AppHandle) {
 // können kurz blockieren und sollen die Oberfläche nicht einfrieren.
 
 #[tauri::command]
-async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Updates>, visualizer: State<'_, vis::Visualizer>) -> Result<Snapshot, String> {
+async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Updates>) -> Result<Snapshot, String> {
     let update = updates.status();
-    let visualizer = visualizer.now();
     let m = lock(&state.mixer);
     Ok(Snapshot {
         output: m.output(),
@@ -126,86 +120,7 @@ async fn get_state(state: State<'_, AppState>, updates: State<'_, update::Update
         update,
         remember_outputs: m.remember_outputs(),
         plugin_scan: m.plugin_scan(),
-        visualizer,
     })
-}
-
-// ---------- Visualizer ----------
-
-/// Namen der angeschlossenen Bildschirme, so wie macOS sie nennt (im Haupt-Thread gefragt).
-fn screen_names(app: &AppHandle) -> Vec<String> {
-    let (tx, rx) = mpsc::channel::<Vec<String>>();
-    let asked = app.run_on_main_thread(move || {
-        let mut names: Vec<String> = objc2::MainThreadMarker::new()
-            .map(|mtm| objc2_app_kit::NSScreen::screens(mtm).iter().map(|s| s.localizedName().to_string()).collect())
-            .unwrap_or_default();
-        names.dedup();
-        let _ = tx.send(names);
-    });
-    if asked.is_err() {
-        return Vec::new();
-    }
-    rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
-}
-
-/// Alles für den Abschnitt „Visualizer“ in den Einstellungen.
-#[tauri::command]
-async fn get_visualizer(app: AppHandle, visualizer: State<'_, vis::Visualizer>) -> Result<Value, String> {
-    // Auf Wunsch einmal am Tag nach einer neueren Sammlung sehen, ohne darauf zu warten.
-    let later = app.clone();
-    tauri::async_runtime::spawn(async move { later.state::<vis::Visualizer>().look_if_due().await });
-    Ok(visualizer.state(screen_names(&app)))
-}
-
-/// Einstellungen des Visualizers ändern (nur die genannten).
-#[tauri::command]
-async fn set_visualizer(state: State<'_, AppState>, visualizer: State<'_, vis::Visualizer>, change: Value) -> Result<(), String> {
-    visualizer.change(&change);
-    // Unter der Sperre des Mixers nachsehen, was jetzt gilt: So stimmt es auch, wenn zwei
-    // Änderungen fast gleichzeitig kommen.
-    let mut m = lock(&state.mixer);
-    m.set_visualizer(visualizer.on());
-    Ok(())
-}
-
-/// Pfeile in der Ton-Bubble: nächstes (1) oder voriges (-1) Preset.
-#[tauri::command]
-async fn visualizer_step(visualizer: State<'_, vis::Visualizer>, dir: i32) -> Result<(), String> {
-    visualizer.step(dir);
-    Ok(())
-}
-
-/// Knopf bei der großen Sammlung: nachsehen, was es gibt, oder laden.
-#[tauri::command]
-async fn load_preset_collection(app: AppHandle, visualizer: State<'_, vis::Visualizer>) -> Result<Value, String> {
-    visualizer.collection_button().await;
-    Ok(visualizer.state(screen_names(&app)))
-}
-
-/// Eigenen Ordner mit Presets wählen (Ordnerauswahl von macOS). `None`: abgebrochen.
-#[tauri::command]
-async fn add_preset_folder(app: AppHandle, state: State<'_, AppState>, visualizer: State<'_, vis::Visualizer>) -> Result<Option<Value>, String> {
-    use std::sync::atomic::Ordering;
-    let (tx, rx) = mpsc::channel::<Option<PathBuf>>();
-    state.picking.store(true, Ordering::SeqCst);
-    let asked = app.run_on_main_thread(move || {
-        let _ = tx.send(pick_folder("vis.pickFolder"));
-    });
-    let picked = if asked.is_ok() { rx.recv().ok().flatten() } else { None };
-    state.picking.store(false, Ordering::SeqCst);
-    let Some(path) = picked.filter(|p| p.is_dir()) else {
-        return Ok(None);
-    };
-    if !visualizer.add_folder(&path.to_string_lossy()) {
-        log::info!("preset folder not added (already there or not usable)");
-    }
-    Ok(Some(visualizer.state(screen_names(&app))))
-}
-
-#[tauri::command]
-async fn remove_preset_folder(app: AppHandle, visualizer: State<'_, vis::Visualizer>, path: String) -> Result<Value, String> {
-    visualizer.remove_folder(&path);
-    Ok(visualizer.state(screen_names(&app)))
 }
 
 /// Update-Einstellungen ändern (⋯-Menü > Aktualisierung).
@@ -317,7 +232,7 @@ async fn add_plugin_folder(
     let (tx, rx) = mpsc::channel::<Option<PathBuf>>();
     state.picking.store(true, Ordering::SeqCst);
     let asked = app.run_on_main_thread(move || {
-        let _ = tx.send(pick_folder("plugins.pickFolder"));
+        let _ = tx.send(pick_folder());
     });
     let picked = if asked.is_ok() {
         rx.recv().ok().flatten()
@@ -335,8 +250,8 @@ async fn add_plugin_folder(
     Ok(Some(m.plugins(false)))
 }
 
-/// Im Haupt-Thread: Ordnerauswahl von macOS zeigen, mit dem Text `message` darüber.
-fn pick_folder(message: &str) -> Option<PathBuf> {
+/// Im Haupt-Thread: Ordnerauswahl von macOS zeigen.
+fn pick_folder() -> Option<PathBuf> {
     use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel};
     let mtm = objc2::MainThreadMarker::new()?;
     let panel = NSOpenPanel::openPanel(mtm);
@@ -344,7 +259,10 @@ fn pick_folder(message: &str) -> Option<PathBuf> {
     panel.setCanChooseFiles(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(false);
-    panel.setMessage(Some(&objc2_foundation::NSString::from_str(&i18n::text(message, &[]))));
+    panel.setMessage(Some(&objc2_foundation::NSString::from_str(&i18n::text(
+        "plugins.pickFolder",
+        &[],
+    ))));
     panel.setPrompt(Some(&objc2_foundation::NSString::from_str(&i18n::text(
         "plugins.pickFolderButton",
         &[],
@@ -545,13 +463,12 @@ async fn export_report(app: AppHandle, state: State<'_, AppState>) -> Result<Str
     let mixer = lock(&state.mixer).diagnostics();
     let json = |v: serde_json::Result<String>| v.unwrap_or_default();
     let settings = format!(
-        "language: {} (system: {})\nview: {}\nupdates: {}\nstart at login: {}\n{}",
+        "language: {} (system: {})\nview: {}\nupdates: {}\nstart at login: {}",
         i18n::current().code(),
         view::system_languages().join(", "),
         json(serde_json::to_string(&*lock_view(&state))),
         json(serde_json::to_string(&app.state::<update::Updates>().status())),
         json(serde_json::to_string(&login::state())),
-        app.state::<vis::Visualizer>().diagnostics(),
     );
     let version = app.package_info().version.to_string();
     let os = macos_version();
@@ -659,10 +576,6 @@ fn main() {
     if let Some(code) = volmix_audio::scan::child_main() {
         std::process::exit(code);
     }
-    // Als Hilfsprogramm des Visualizers gestartet? Dann zeichnet dieser Prozess nur.
-    if let Some(code) = volmix_visualizer::helper::child_main() {
-        std::process::exit(code);
-    }
 
     // Protokoll zuerst, damit auch der Start darin steht (für den Fehlerbericht).
     journal::init(log_dir().as_deref());
@@ -682,12 +595,6 @@ fn main() {
     i18n::set_current(Lang::pick(prefs.lang, &view::system_languages()));
 
     let mixer = Arc::new(Mutex::new(Mixer::new()));
-
-    // Visualizer: Ist er an, startet sein Hilfsprogramm, und der Mixer liefert den Ton.
-    let visualizer = vis::Visualizer::load();
-    if visualizer.on() {
-        lock(&mixer).set_visualizer(true);
-    }
 
     // Hintergrund: Apps und Ausgabegerät prüfen, jede Sekunde und sofort, wenn
     // Core Audio eine Änderung meldet (z. B. eine App startet Ton).
@@ -729,7 +636,6 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Updates::load())
-        .manage(visualizer)
         .manage(AppState {
             mixer,
             last_hidden: Mutex::new(Instant::now() - Duration::from_secs(10)),
@@ -772,13 +678,7 @@ fn main() {
             install_update,
             get_login_item,
             set_login_item,
-            open_login_settings,
-            get_visualizer,
-            set_visualizer,
-            visualizer_step,
-            load_preset_collection,
-            add_preset_folder,
-            remove_preset_folder
+            open_login_settings
         ])
         .setup(|app| {
             // Kein Dock-Symbol, nur Menüleiste.

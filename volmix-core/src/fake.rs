@@ -1236,7 +1236,6 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         fx_au_open: r.bool(),
         fx_vst3_open: r.bool(),
         fx_clap_open: r.bool(),
-        vis_open: r.bool(),
     };
     check_view(wild.sanitized())?;
     let text: String = (0..r.below(9)).map(|_| char::from(b"#0123456789abcdefABCDEFxyz "[r.below(27)])).collect();
@@ -1245,8 +1244,7 @@ pub fn check_settings(data: &[u8]) -> Result<(), String> {
         "scale": wild.scale, "gap": wild.gap, "expanded": wild.expanded, "accent": text, "bubbles": wild.bubbles,
         "lang": lang, "app_open": wild.app_open, "look_open": wild.look_open, "update_open": wild.update_open,
         "plugins_open": wild.plugins_open, "hidden_open": wild.hidden_open, "fx_apple_open": wild.fx_apple_open,
-        "fx_au_open": wild.fx_au_open, "fx_vst3_open": wild.fx_vst3_open, "fx_clap_open": wild.fx_clap_open,
-        "vis_open": wild.vis_open
+        "fx_au_open": wild.fx_au_open, "fx_vst3_open": wild.fx_vst3_open, "fx_clap_open": wild.fx_clap_open
     });
     let parsed = ViewPrefs::parse(raw.to_string().as_bytes());
     check_view(parsed)?;
