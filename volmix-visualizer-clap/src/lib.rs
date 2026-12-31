@@ -358,7 +358,9 @@ mod tests {
     /// `HOME` umstellt: dort sucht das Plugin den Socket.)
     #[test]
     fn passes_sound_through_and_sends_it_to_the_visualizer() {
-        let home = std::env::temp_dir().join(format!("volmix-clap-{}", std::process::id()));
+        // Kurz halten: Der Pfad eines Sockets darf nur gut 100 Zeichen lang sein, und der
+        // Ordner für Zwischendateien ist unter macOS schon für sich so lang.
+        let home = std::path::Path::new("/tmp").join(format!("volmix-clap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: Kein anderer Test dieses Programms liest oder setzt die Umgebung.

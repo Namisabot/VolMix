@@ -14,6 +14,12 @@ use volmix_core::vis::Draw;
 use crate::collections::{Collections, Sources, TEXTURE_BYTES, preset_name};
 use crate::order::Sequence;
 
+/// So viel Stack braucht der Thread, der Presets lädt und zeichnet. lactea übersetzt Presets
+/// rekursiv: mit Optimierung reicht 1 MiB, ohne (Tests, Debug-Bau) sind es etwa 4 MiB; der
+/// Rest ist Luft für den Grafiktreiber. Das Hilfsprogramm zeichnet auf dem Haupt-Thread, der
+/// unter macOS 8 MiB hat. Ein Überlauf lässt sich nicht abfangen: Er beendet den Prozess.
+pub const RENDER_STACK: usize = 8 << 20;
+
 /// So viele Presets werden nacheinander versucht, wenn sich eins nicht laden lässt.
 const LOAD_RETRIES: u32 = 8;
 /// Grenzen für das, was ein Preset tun darf (siehe docs/security.md von Lactea): Schleifen
@@ -561,7 +567,7 @@ impl Player {
 mod tests {
     use super::*;
     use crate::STARTER;
-    use crate::testing::TempDir;
+    use crate::testing::{TempDir, on_render_stack};
 
     /// Ein Grafikgerät ohne Fenster; `None` (Test übersprungen), wenn es hier keins gibt.
     fn gpu(width: u32, height: u32) -> Option<Gpu> {
@@ -614,113 +620,123 @@ mod tests {
 
     #[test]
     fn draws_the_built_in_presets() {
-        let Some(gpu) = gpu(320, 180) else { return };
-        let t0 = Instant::now();
-        let mut player = Player::new(gpu, &starter(), Draw::default(), 48_000, t0).expect("player");
-        assert_eq!(player.presets(), STARTER.len());
-        assert!(!player.preset().is_empty());
-        let now = play(&mut player, t0, 20);
-        let pixels = player.gpu().pixels().expect("pixels");
-        assert_eq!(pixels.len(), 320 * 180 * 4);
-        assert!(lit(&pixels) > 100, "das Bild ist schwarz: {}", player.preset());
-        // Weiter und zurück
-        let first = player.preset().to_owned();
-        player.step(1, now);
-        let second = player.preset().to_owned();
-        assert_ne!(first, second);
-        player.step(-1, now);
-        assert_eq!(player.preset(), first);
-        player.step(1, now);
-        assert_eq!(player.preset(), second);
-        play(&mut player, now, 5);
+        on_render_stack(|| {
+            let Some(gpu) = gpu(320, 180) else { return };
+            let t0 = Instant::now();
+            let mut player = Player::new(gpu, &starter(), Draw::default(), 48_000, t0).expect("player");
+            assert_eq!(player.presets(), STARTER.len());
+            assert!(!player.preset().is_empty());
+            let now = play(&mut player, t0, 20);
+            let pixels = player.gpu().pixels().expect("pixels");
+            assert_eq!(pixels.len(), 320 * 180 * 4);
+            assert!(lit(&pixels) > 100, "das Bild ist schwarz: {}", player.preset());
+            // Weiter und zurück
+            let first = player.preset().to_owned();
+            player.step(1, now);
+            let second = player.preset().to_owned();
+            assert_ne!(first, second);
+            player.step(-1, now);
+            assert_eq!(player.preset(), first);
+            player.step(1, now);
+            assert_eq!(player.preset(), second);
+            play(&mut player, now, 5);
+        });
     }
 
     #[test]
     fn every_built_in_preset_loads() {
-        let Some(gpu) = gpu(160, 90) else { return };
-        let t0 = Instant::now();
-        let mut player = Player::new(gpu, &starter(), Draw { blend: 0, ..Draw::default() }, 48_000, t0).expect("player");
-        let mut seen = std::collections::HashSet::new();
-        let mut now = t0;
-        for _ in 0..STARTER.len() {
-            seen.insert(player.preset().to_owned());
-            now = play(&mut player, now, 2);
-            player.step(1, now);
-        }
-        assert_eq!(seen.len(), STARTER.len(), "ein Preset ließ sich nicht laden");
+        on_render_stack(|| {
+            let Some(gpu) = gpu(160, 90) else { return };
+            let t0 = Instant::now();
+            let mut player = Player::new(gpu, &starter(), Draw { blend: 0, ..Draw::default() }, 48_000, t0).expect("player");
+            let mut seen = std::collections::HashSet::new();
+            let mut now = t0;
+            for _ in 0..STARTER.len() {
+                seen.insert(player.preset().to_owned());
+                now = play(&mut player, now, 2);
+                player.step(1, now);
+            }
+            assert_eq!(seen.len(), STARTER.len(), "ein Preset ließ sich nicht laden");
+        });
     }
 
     #[test]
     fn presets_change_by_themselves_unless_held() {
-        let Some(gpu) = gpu(160, 90) else { return };
-        let t0 = Instant::now();
-        let mut player = Player::new(gpu, &starter(), Draw { seconds: 5, ..Draw::default() }, 48_000, t0).expect("player");
-        let first = player.preset().to_owned();
-        assert_eq!(player.frame(t0 + Duration::from_secs(4)), Ok(true));
-        assert_eq!(player.preset(), first);
-        assert_eq!(player.frame(t0 + Duration::from_secs(5)), Ok(true));
-        let second = player.preset().to_owned();
-        assert_ne!(second, first);
-        // „Automatisch“ aus: das Preset bleibt.
-        player.set_draw(Draw { seconds: 5, auto: false, ..Draw::default() }).expect("settings");
-        assert_eq!(player.frame(t0 + Duration::from_secs(60)), Ok(true));
-        assert_eq!(player.preset(), second);
-        // „Von Hand“ (0 Sekunden): bleibt auch.
-        player.set_draw(Draw { seconds: 0, ..Draw::default() }).expect("settings");
-        assert_eq!(player.frame(t0 + Duration::from_secs(600)), Ok(true));
-        assert_eq!(player.preset(), second);
+        on_render_stack(|| {
+            let Some(gpu) = gpu(160, 90) else { return };
+            let t0 = Instant::now();
+            let mut player = Player::new(gpu, &starter(), Draw { seconds: 5, ..Draw::default() }, 48_000, t0).expect("player");
+            let first = player.preset().to_owned();
+            assert_eq!(player.frame(t0 + Duration::from_secs(4)), Ok(true));
+            assert_eq!(player.preset(), first);
+            assert_eq!(player.frame(t0 + Duration::from_secs(5)), Ok(true));
+            let second = player.preset().to_owned();
+            assert_ne!(second, first);
+            // „Automatisch“ aus: das Preset bleibt.
+            player.set_draw(Draw { seconds: 5, auto: false, ..Draw::default() }).expect("settings");
+            assert_eq!(player.frame(t0 + Duration::from_secs(60)), Ok(true));
+            assert_eq!(player.preset(), second);
+            // „Von Hand“ (0 Sekunden): bleibt auch.
+            player.set_draw(Draw { seconds: 0, ..Draw::default() }).expect("settings");
+            assert_eq!(player.frame(t0 + Duration::from_secs(600)), Ok(true));
+            assert_eq!(player.preset(), second);
+        });
     }
 
     #[test]
     fn smaller_pictures_fill_the_window() {
-        let Some(gpu) = gpu(640, 360) else { return };
-        let t0 = Instant::now();
-        // Sparmodus: halbe Auflösung, gestreckt auf das Fenster
-        let saver = Draw { half: true, ..Draw::default() };
-        let mut player = Player::new(gpu, &starter(), saver.clone(), 48_000, t0).expect("player");
-        assert_eq!(player.upscale.as_ref().map(|u| u.size), Some((320, 180)));
-        let now = play(&mut player, t0, 20);
-        let pixels = player.gpu().pixels().expect("pixels");
-        assert_eq!(pixels.len(), 640 * 360 * 4);
-        assert!(lit(&pixels) > 400, "das Bild ist schwarz: {}", player.preset());
-        // Volle Auflösung: ohne Strecken
-        player.set_draw(Draw { half: false, ..saver }).expect("settings");
-        assert!(player.upscale.is_none());
-        let now = play(&mut player, now, 3);
-        // Anderes Fenster, andere Abtastrate: dasselbe Preset läuft weiter.
-        let preset = player.preset().to_owned();
-        player.resize(2000, 1000).expect("resize");
-        assert_eq!(player.gpu().size(), (2000, 1000));
-        assert_eq!(player.upscale.as_ref().map(|u| u.size), Some((1280, 640)));
-        player.set_rate(44_100, now).expect("rate");
-        assert_eq!(player.preset(), preset);
-        play(&mut player, now, 3);
-        assert_eq!(player.gpu().pixels().expect("pixels").len(), 2000 * 1000 * 4);
+        on_render_stack(|| {
+            let Some(gpu) = gpu(640, 360) else { return };
+            let t0 = Instant::now();
+            // Sparmodus: halbe Auflösung, gestreckt auf das Fenster
+            let saver = Draw { half: true, ..Draw::default() };
+            let mut player = Player::new(gpu, &starter(), saver.clone(), 48_000, t0).expect("player");
+            assert_eq!(player.upscale.as_ref().map(|u| u.size), Some((320, 180)));
+            let now = play(&mut player, t0, 20);
+            let pixels = player.gpu().pixels().expect("pixels");
+            assert_eq!(pixels.len(), 640 * 360 * 4);
+            assert!(lit(&pixels) > 400, "das Bild ist schwarz: {}", player.preset());
+            // Volle Auflösung: ohne Strecken
+            player.set_draw(Draw { half: false, ..saver }).expect("settings");
+            assert!(player.upscale.is_none());
+            let now = play(&mut player, now, 3);
+            // Anderes Fenster, andere Abtastrate: dasselbe Preset läuft weiter.
+            let preset = player.preset().to_owned();
+            player.resize(2000, 1000).expect("resize");
+            assert_eq!(player.gpu().size(), (2000, 1000));
+            assert_eq!(player.upscale.as_ref().map(|u| u.size), Some((1280, 640)));
+            player.set_rate(44_100, now).expect("rate");
+            assert_eq!(player.preset(), preset);
+            play(&mut player, now, 3);
+            assert_eq!(player.gpu().pixels().expect("pixels").len(), 2000 * 1000 * 4);
+        });
     }
 
     #[test]
     fn broken_presets_are_passed_over_and_sources_can_change() {
-        let Some(gpu) = gpu(160, 90) else { return };
-        let dir = TempDir::new("render-own");
-        std::fs::write(dir.path().join("broken.milk"), b"per_frame_1=this is (((not a preset").expect("write");
-        std::fs::write(dir.path().join("good.milk"), b"[preset00]\nzoom=1.01\nwave_r=1\nwave_a=1\n").expect("write");
-        let own = Sources { builtin: &[], collection: None, folders: vec![dir.path().into()] };
-        let t0 = Instant::now();
-        let mut player = Player::new(gpu, &own, Draw::default(), 48_000, t0).expect("player");
-        assert_eq!(player.presets(), 2);
-        for _ in 0..6 {
-            player.step(1, t0);
-            assert_ne!(player.preset(), "", "etwas wird immer gezeigt");
-        }
-        let now = play(&mut player, t0, 3);
-        // Andere Quellen: das laufende Preset gibt es nicht mehr, also kommt ein neues.
-        player.set_sources(&starter(), now);
-        assert_eq!(player.presets(), STARTER.len());
-        assert!(STARTER.iter().any(|(id, _)| preset_name(id) == player.preset()));
-        // Gar keine Presets: das Ruhebild, kein Absturz.
-        player.set_sources(&Sources::default(), now);
-        assert_eq!(player.presets(), 0);
-        assert_eq!(player.preset(), "");
-        play(&mut player, now, 2);
+        on_render_stack(|| {
+            let Some(gpu) = gpu(160, 90) else { return };
+            let dir = TempDir::new("render-own");
+            std::fs::write(dir.path().join("broken.milk"), b"per_frame_1=this is (((not a preset").expect("write");
+            std::fs::write(dir.path().join("good.milk"), b"[preset00]\nzoom=1.01\nwave_r=1\nwave_a=1\n").expect("write");
+            let own = Sources { builtin: &[], collection: None, folders: vec![dir.path().into()] };
+            let t0 = Instant::now();
+            let mut player = Player::new(gpu, &own, Draw::default(), 48_000, t0).expect("player");
+            assert_eq!(player.presets(), 2);
+            for _ in 0..6 {
+                player.step(1, t0);
+                assert_ne!(player.preset(), "", "etwas wird immer gezeigt");
+            }
+            let now = play(&mut player, t0, 3);
+            // Andere Quellen: das laufende Preset gibt es nicht mehr, also kommt ein neues.
+            player.set_sources(&starter(), now);
+            assert_eq!(player.presets(), STARTER.len());
+            assert!(STARTER.iter().any(|(id, _)| preset_name(id) == player.preset()));
+            // Gar keine Presets: das Ruhebild, kein Absturz.
+            player.set_sources(&Sources::default(), now);
+            assert_eq!(player.presets(), 0);
+            assert_eq!(player.preset(), "");
+            play(&mut player, now, 2);
+        });
     }
 }
