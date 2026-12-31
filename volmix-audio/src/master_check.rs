@@ -65,11 +65,11 @@ impl Readings {
     }
 }
 
-/// 20 Sekunden leiser Prüfton (440 Hz, Stereo, 16 Bit) als WAV-Datei.
+/// 30 Sekunden leiser Prüfton (440 Hz, Stereo, 16 Bit) als WAV-Datei.
 fn tone() -> std::io::Result<PathBuf> {
     let path = std::env::temp_dir().join("volmix-master-check.wav");
     let rate = 48_000u32;
-    let data: Vec<u8> = (0..rate * 20)
+    let data: Vec<u8> = (0..rate * 30)
         .flat_map(|i| {
             let x = (f64::from(i) * 440.0 * std::f64::consts::TAU / f64::from(rate)).sin() * 0.2;
             let b = ((x * 32767.0) as i16).to_le_bytes();
@@ -170,10 +170,25 @@ fn run(say: &impl Fn(String)) -> Result<(), String> {
     let r = master.set_excluded(&[]);
     say(format!("afplay back in place: {r:?}, {}", readings.over(1.0)));
     say(format!("elsewhere: {:?} (afplay is {object})", procs::playing_elsewhere(&uid)));
+    // Viele Änderungen: erst in einem Tempo, das im Alltag vorkommen kann, dann so schnell
+    // es geht (dabei darf der Ton stocken, muss aber von selbst wiederkommen)
+    readings.over(0.0);
+    for _ in 0..10 {
+        for exclude in [&[object][..], &[]] {
+            master.set_excluded(exclude).map_err(|e| format!("20 changes: {e}"))?;
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    say(format!("20 changes, 100 ms apart: {}", readings.read()));
     for _ in 0..200 {
         master.set_excluded(&[object]).and_then(|()| master.set_excluded(&[])).map_err(|e| format!("400 changes: {e}"))?;
     }
-    say(format!("after 400 changes: {}", readings.over(0.5)));
+    let burst = Instant::now();
+    readings.over(0.0);
+    while f32::from_bits(readings.peak.load(Ordering::Relaxed)) < 0.1 && burst.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    say(format!("400 changes at once: sound after {:.2} s, then {}", burst.elapsed().as_secs_f64(), readings.over(0.5)));
 
     drop(player);
     std::thread::sleep(Duration::from_millis(500));

@@ -251,8 +251,9 @@ jobs:
           wait "$PID" || echo "- ⚠ Rückgabewert $?" >> master-check.md
           cat master-check.md
           cat master-check.md >> "$GITHUB_STEP_SUMMARY"
-          echo "--- Erlaubnis und Core Audio im Systemprotokoll"
-          log show --last 3m --style compact --predicate '(process == "tccd" AND eventMessage CONTAINS "AudioCapture") OR (process == "coreaudiod" AND messageType >= 16)' 2>/dev/null | cut -c1-300 | head -80 || true
+          if grep -q "⚠" master-check.md; then
+            log show --last 3m --style compact --predicate '(process == "tccd" AND eventMessage CONTAINS "AudioCapture") OR (process == "coreaudiod" AND messageType >= 16)' 2>/dev/null | cut -c1-300 | head -80 || true
+          fi
 
       - name: Ergebnis einsammeln
         run: |

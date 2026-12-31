@@ -178,6 +178,8 @@ real apps and audio devices it uses a simulated environment there (feature `test
 - **Master check:** `cargo run --release -p volmix-audio --example master_check` tries
   the master's tap with real Core Audio and a quiet test tone (start, changing it in
   place, an app tap feeding it, resting). `build.yml` runs it for information only.
+  Without the permission to record audio Core Audio waits about 30 seconds per call for
+  an answer; nobody can give it on the runner, so the step enters it there itself.
 - **Soak test:** simulates long running times with many random events (apps start
   and quit, sound, sliders, device changes, plugins added, removed, broken or
   uninstalled, errors) and checks all rules after every step.
