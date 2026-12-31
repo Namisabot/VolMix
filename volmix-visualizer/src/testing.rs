@@ -27,3 +27,13 @@ impl Drop for TempDir {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Führt einen Test, der Presets lädt, auf einem Thread mit dem Stack aus, den das Zeichnen
+/// braucht ([`crate::render::RENDER_STACK`]). Die Threads der Tests haben nur 2 MiB; das
+/// reicht ohne Optimierung nicht überall, und ein Überlauf beendet den ganzen Testlauf.
+pub fn on_render_stack(test: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().name("render-test".into()).stack_size(crate::render::RENDER_STACK).spawn(test).expect("test thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}

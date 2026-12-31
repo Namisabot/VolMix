@@ -313,6 +313,7 @@ pub(crate) fn first_commands(commands: &std::sync::mpsc::Receiver<Input>) -> Opt
 mod tests {
     use super::*;
     use crate::render::Gpu;
+    use crate::testing::on_render_stack;
     use volmix_core::visfeed::MASTER;
 
     #[derive(Default)]
@@ -370,96 +371,100 @@ mod tests {
 
     #[test]
     fn shows_while_sound_plays_and_hides_in_silence() {
-        let t0 = Instant::now();
-        let Some((mut s, mix)) = session(t0) else { return };
-        // Erste Meldung: ein Preset ist gewählt, aber ohne Ton ist nichts zu sehen.
-        let turn = s.turn(t0).expect("turn");
-        let status = turn.status.expect("erste Meldung");
-        assert!(!status.preset.is_empty());
-        assert_eq!(status.presets as usize, crate::STARTER.len());
-        assert!(!status.showing);
-        // Frisch gestartet zeigt sich das Bild kurz, auch ohne Ton: So sieht man nach dem
-        // Einschalten, dass es geht.
-        let mut now = t0;
-        let mut last = None;
-        for _ in 0..10 {
-            now += ms(100);
-            last = s.turn(now).expect("turn").status.or(last);
-        }
-        assert_eq!(s.stage().alpha, 1.0);
-        assert_eq!(last.as_ref().map(|l| l.showing), Some(true));
-        // Stille: nach drei Sekunden blendet das Bild aus, dann wird nur noch gelauscht.
-        for _ in 0..40 {
-            now += ms(100);
-            last = s.turn(now).expect("turn").status.or(last);
-        }
-        assert_eq!(s.stage().alpha, 0.0);
-        assert_eq!(last.map(|l| l.showing), Some(false));
-        // (Der Durchgang davor kam im Test zu spät und holt einmal sofort nach.)
-        assert_eq!(s.turn(now).expect("turn"), Turn { wait: IDLE, status: None });
-        assert_eq!(s.turn(now + IDLE).expect("turn"), Turn { wait: IDLE, status: None });
-        // Ton: das Bild blendet ein und läuft mit 30 Bildern pro Sekunde.
-        now += ms(200);
-        let mut shown = None;
-        for i in 0..45 {
-            now += Duration::from_secs_f64(1.0 / 30.0);
-            sound(&mix, now);
-            let turn = s.turn(now).expect("turn");
-            if i > 0 {
-                assert!(turn.wait <= ms(34), "{:?}", turn.wait);
+        on_render_stack(|| {
+            let t0 = Instant::now();
+            let Some((mut s, mix)) = session(t0) else { return };
+            // Erste Meldung: ein Preset ist gewählt, aber ohne Ton ist nichts zu sehen.
+            let turn = s.turn(t0).expect("turn");
+            let status = turn.status.expect("erste Meldung");
+            assert!(!status.preset.is_empty());
+            assert_eq!(status.presets as usize, crate::STARTER.len());
+            assert!(!status.showing);
+            // Frisch gestartet zeigt sich das Bild kurz, auch ohne Ton: So sieht man nach dem
+            // Einschalten, dass es geht.
+            let mut now = t0;
+            let mut last = None;
+            for _ in 0..10 {
+                now += ms(100);
+                last = s.turn(now).expect("turn").status.or(last);
             }
-            shown = turn.status.or(shown);
-        }
-        assert_eq!(s.stage().alpha, 1.0);
-        let shown = shown.expect("Meldung");
-        assert!(shown.showing);
-        assert!((shown.fps - 30.0).abs() < 1.0, "{}", shown.fps);
-        let pixels = s.player().gpu().pixels().expect("pixels");
-        assert!(pixels.chunks_exact(4).any(|p| p[0] > 8 || p[1] > 8 || p[2] > 8), "das Bild ist schwarz");
+            assert_eq!(s.stage().alpha, 1.0);
+            assert_eq!(last.as_ref().map(|l| l.showing), Some(true));
+            // Stille: nach drei Sekunden blendet das Bild aus, dann wird nur noch gelauscht.
+            for _ in 0..40 {
+                now += ms(100);
+                last = s.turn(now).expect("turn").status.or(last);
+            }
+            assert_eq!(s.stage().alpha, 0.0);
+            assert_eq!(last.map(|l| l.showing), Some(false));
+            // (Der Durchgang davor kam im Test zu spät und holt einmal sofort nach.)
+            assert_eq!(s.turn(now).expect("turn"), Turn { wait: IDLE, status: None });
+            assert_eq!(s.turn(now + IDLE).expect("turn"), Turn { wait: IDLE, status: None });
+            // Ton: das Bild blendet ein und läuft mit 30 Bildern pro Sekunde.
+            now += ms(200);
+            let mut shown = None;
+            for i in 0..45 {
+                now += Duration::from_secs_f64(1.0 / 30.0);
+                sound(&mix, now);
+                let turn = s.turn(now).expect("turn");
+                if i > 0 {
+                    assert!(turn.wait <= ms(34), "{:?}", turn.wait);
+                }
+                shown = turn.status.or(shown);
+            }
+            assert_eq!(s.stage().alpha, 1.0);
+            let shown = shown.expect("Meldung");
+            assert!(shown.showing);
+            assert!((shown.fps - 30.0).abs() < 1.0, "{}", shown.fps);
+            let pixels = s.player().gpu().pixels().expect("pixels");
+            assert!(pixels.chunks_exact(4).any(|p| p[0] > 8 || p[1] > 8 || p[2] > 8), "das Bild ist schwarz");
+        });
     }
 
     #[test]
     fn battery_cover_and_commands() {
-        let t0 = Instant::now();
-        let Some((mut s, mix)) = session(t0) else { return };
-        let mut now = t0;
-        let play = |s: &mut Session<FakeStage>, now: &mut Instant, turns: u32| {
-            let mut last = None;
-            for _ in 0..turns {
-                *now += ms(50);
-                sound(&mix, *now);
-                last = s.turn(*now).expect("turn").status.or(last);
-            }
-            last
-        };
-        let status = play(&mut s, &mut now, 40);
-        assert_eq!(s.stage().alpha, 1.0);
-        assert_eq!(status.map(|st| st.fps.round()), Some(20.0));
-        // Verdeckt: Es wird nicht gezeichnet (und keine Bildrate gemeldet), das Fenster bleibt.
-        s.stage_mut().covered = true;
-        let status = play(&mut s, &mut now, 30);
-        assert_eq!(status.map(|st| (st.showing, st.fps)), Some((true, 0.0)));
-        s.stage_mut().covered = false;
-        // Akkubetrieb: Das wird alle zwei Sekunden bemerkt, dann blendet das Bild aus.
-        s.stage_mut().battery = true;
-        play(&mut s, &mut now, 60);
-        assert_eq!(s.stage().alpha, 0.0);
-        // „Auch im Akkubetrieb“ und ein anderer Bildschirm
-        let draw = Draw { battery: true, screen: "Beamer".into(), fps: 60, ..Draw::default() };
-        s.stage_mut().size = (640, 360);
-        assert_eq!(s.command(Command::Draw(draw), now), Ok(true));
-        assert_eq!(s.stage().placed.last().map(String::as_str), Some("Beamer"));
-        assert_eq!(s.player().gpu().size(), (640, 360));
-        play(&mut s, &mut now, 20);
-        assert_eq!(s.stage().alpha, 1.0);
-        // Weiter und zurück, neue Quellen, Ende
-        let first = s.player().preset().to_owned();
-        assert_eq!(s.command(Command::Step { dir: 1 }, now), Ok(true));
-        assert_ne!(s.player().preset(), first);
-        assert_eq!(s.command(Command::Step { dir: -1 }, now), Ok(true));
-        assert_eq!(s.player().preset(), first);
-        assert_eq!(s.command(Command::Sources { collection: Some("/nowhere/collection.zip".into()), folders: vec!["/nowhere".into()] }, now), Ok(true));
-        assert_eq!(s.player().presets(), crate::STARTER.len());
-        assert_eq!(s.command(Command::Quit, now), Ok(false));
+        on_render_stack(|| {
+            let t0 = Instant::now();
+            let Some((mut s, mix)) = session(t0) else { return };
+            let mut now = t0;
+            let play = |s: &mut Session<FakeStage>, now: &mut Instant, turns: u32| {
+                let mut last = None;
+                for _ in 0..turns {
+                    *now += ms(50);
+                    sound(&mix, *now);
+                    last = s.turn(*now).expect("turn").status.or(last);
+                }
+                last
+            };
+            let status = play(&mut s, &mut now, 40);
+            assert_eq!(s.stage().alpha, 1.0);
+            assert_eq!(status.map(|st| st.fps.round()), Some(20.0));
+            // Verdeckt: Es wird nicht gezeichnet (und keine Bildrate gemeldet), das Fenster bleibt.
+            s.stage_mut().covered = true;
+            let status = play(&mut s, &mut now, 30);
+            assert_eq!(status.map(|st| (st.showing, st.fps)), Some((true, 0.0)));
+            s.stage_mut().covered = false;
+            // Akkubetrieb: Das wird alle zwei Sekunden bemerkt, dann blendet das Bild aus.
+            s.stage_mut().battery = true;
+            play(&mut s, &mut now, 60);
+            assert_eq!(s.stage().alpha, 0.0);
+            // „Auch im Akkubetrieb“ und ein anderer Bildschirm
+            let draw = Draw { battery: true, screen: "Beamer".into(), fps: 60, ..Draw::default() };
+            s.stage_mut().size = (640, 360);
+            assert_eq!(s.command(Command::Draw(draw), now), Ok(true));
+            assert_eq!(s.stage().placed.last().map(String::as_str), Some("Beamer"));
+            assert_eq!(s.player().gpu().size(), (640, 360));
+            play(&mut s, &mut now, 20);
+            assert_eq!(s.stage().alpha, 1.0);
+            // Weiter und zurück, neue Quellen, Ende
+            let first = s.player().preset().to_owned();
+            assert_eq!(s.command(Command::Step { dir: 1 }, now), Ok(true));
+            assert_ne!(s.player().preset(), first);
+            assert_eq!(s.command(Command::Step { dir: -1 }, now), Ok(true));
+            assert_eq!(s.player().preset(), first);
+            assert_eq!(s.command(Command::Sources { collection: Some("/nowhere/collection.zip".into()), folders: vec!["/nowhere".into()] }, now), Ok(true));
+            assert_eq!(s.player().presets(), crate::STARTER.len());
+            assert_eq!(s.command(Command::Quit, now), Ok(false));
+        });
     }
 }
