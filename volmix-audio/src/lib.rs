@@ -12,6 +12,10 @@
 //! also ohne zusätzliche Latenz. Plugins (Audio Units, VST3, CLAP) laufen im IOProc
 //! zwischen Tap und Lautstärke.
 //!
+//! Laufen am Master Plugins, kommt eine Umleitung für den Ton des ganzen Macs dazu
+//! (`tap::MasterTap`). Die Umleitungen der Apps geben dann nicht selbst aus, sondern
+//! reichen ihren Ton an sie weiter (`volmix_core::bus`).
+//!
 //! Die Entscheidungen (welche Apps erscheinen, wann umgeleitet wird, Tonberechnung,
 //! Speichern) trifft `volmix-core`. Dieser Teil verbindet sie mit macOS.
 
@@ -24,6 +28,7 @@ mod clap;
 mod host;
 mod icon;
 pub mod instance;
+mod master_check;
 mod mixer;
 mod plugin;
 mod procs;
@@ -34,6 +39,7 @@ mod vst3;
 pub mod watch;
 
 pub use check::{check_child_main, check_file_plugins};
+pub use master_check::check_master;
 pub use mixer::Mixer;
 pub use plugin::{PluginCheck, check_plugins};
 pub use system::{OutputDevice, OutputState};

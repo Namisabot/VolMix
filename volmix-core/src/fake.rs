@@ -6,10 +6,13 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::bus::{Bus, Feed};
 use crate::dsp::{self, Route, RAMP_STEP};
 use crate::fx::{self, AppFx, Control, Effect, FxConfig, Health, Loaded, MAX_SLOTS, PluginInfo, SharedChain, Slot};
 use crate::grouping::{self, AppGroup, AppMeta, Own, ProcEnv, ProcInfo, SYSTEM_KEY};
-use crate::mixer::{Backend, FxStatus, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, Mixer, PluginScan, TapHandle};
+use crate::mixer::{
+    Backend, FxStatus, MASTER_KEY, MAX_NEW_LOADS_PER_REFRESH, MAX_NEW_TAPS_PER_REFRESH, MasterHandle, MasterSetup, Mixer, PluginScan, TapHandle,
+};
 use crate::setting::{self, Output, Setting, Store};
 use crate::view::{self, ViewPrefs};
 use crate::i18n::{self, Lang};
@@ -55,6 +58,7 @@ pub struct FakeTap {
     gain: AtomicU32,
     live: Arc<AtomicUsize>,
     chain: Arc<SharedChain>,
+    feed: Arc<Feed>,
     silence_ms: AtomicU64,
 }
 
@@ -73,12 +77,79 @@ impl FakeTap {
         &self.chain
     }
 
-    /// Ein Stereo-Puffer durch die Umleitung (wie der Audio-Thread es tut).
+    /// Der Weg zu den Plugins am Master.
+    pub fn feed(&self) -> &Arc<Feed> {
+        &self.feed
+    }
+
+    /// Ein Stereo-Puffer durch die Umleitung (wie der Audio-Thread es tut), ohne den Weg
+    /// zum Master.
     pub fn render(&self, input: &[f32]) -> Vec<f32> {
         let mut out = vec![0.0; input.len()];
         let g = self.gain();
         self.chain.render_all([(input, 2usize)], [(&mut out[..], 2usize)], 0, Route { out_l: 0, out_r: 1 }, g, g);
         out
+    }
+}
+
+/// Die simulierte Umleitung am Master.
+#[derive(Debug)]
+pub struct FakeMaster {
+    excluded: Vec<u32>,
+    output_uid: String,
+    chain: Arc<SharedChain>,
+    bus: Arc<Bus>,
+    /// Lässt sich nicht im Betrieb ändern (wie wenn macOS es ablehnt)
+    rigid: bool,
+    /// Kommt nie in Gang
+    dead: bool,
+    /// Wie oft sie angehalten wurde
+    pub rests: u32,
+    live: Arc<AtomicUsize>,
+}
+
+impl FakeMaster {
+    /// Die Plugin-Kette am Master.
+    pub fn chain(&self) -> &Arc<SharedChain> {
+        &self.chain
+    }
+
+    /// Ein Stereo-Puffer durch die Umleitung (wie der Audio-Thread es tut).
+    pub fn render(&self, input: &[f32]) -> Vec<f32> {
+        let mut out = vec![0.0; input.len()];
+        if !self.dead {
+            self.bus.render(&self.chain, [(input, 2usize)], [(&mut out[..], 2usize)], input.len() / 2, 0, Route { out_l: 0, out_r: 1 });
+        }
+        out
+    }
+}
+
+impl MasterHandle for FakeMaster {
+    fn output_uid(&self) -> &str {
+        &self.output_uid
+    }
+    fn excluded(&self) -> &[u32] {
+        &self.excluded
+    }
+    fn set_excluded(&mut self, objects: &[u32]) -> Result<(), String> {
+        if self.rigid {
+            return Err("Absicht: nicht änderbar".into());
+        }
+        self.excluded = objects.to_vec();
+        Ok(())
+    }
+    fn rest(&mut self) -> Result<(), String> {
+        self.rests += 1;
+        if self.rigid { Err("Absicht: hält nicht an".into()) } else { Ok(()) }
+    }
+    fn describe(&self) -> String {
+        "(fake)".into()
+    }
+}
+
+impl Drop for FakeMaster {
+    fn drop(&mut self) {
+        self.live.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -178,6 +249,13 @@ pub struct FakeBackend {
     pub tweaks: Arc<AtomicU32>,
     /// Geöffnete Plugin-Fenster (Titel)
     pub windows: Arc<Mutex<Vec<String>>>,
+    /// Prozesse, die nur auf einem anderen Gerät spielen
+    pub elsewhere: Vec<u32>,
+    /// Neue Umleitungen am Master lassen sich nicht im Betrieb ändern und nicht anhalten
+    pub rigid_master: bool,
+    /// Neue Umleitungen am Master kommen nie in Gang
+    pub dead_master: bool,
+    live_masters: Arc<AtomicUsize>,
     live_fx: Arc<AtomicUsize>,
     attempts: HashMap<String, u32>,
     live: Arc<AtomicUsize>,
@@ -219,6 +297,10 @@ impl FakeBackend {
             loads: Vec::new(),
             tweaks: Arc::new(AtomicU32::new(0)),
             windows: Arc::new(Mutex::new(Vec::new())),
+            elsewhere: Vec::new(),
+            rigid_master: false,
+            dead_master: false,
+            live_masters: Arc::new(AtomicUsize::new(0)),
             live_fx: Arc::new(AtomicUsize::new(0)),
             attempts: HashMap::new(),
             live: Arc::new(AtomicUsize::new(0)),
@@ -276,6 +358,11 @@ impl FakeBackend {
         self.live.load(Ordering::SeqCst)
     }
 
+    /// Wie viele Umleitungen am Master gerade existieren (höchstens eine).
+    pub fn live_masters(&self) -> usize {
+        self.live_masters.load(Ordering::SeqCst)
+    }
+
     /// Wie viele Plugins gerade geladen sind.
     pub fn live_plugins(&self) -> usize {
         self.live_fx.load(Ordering::SeqCst)
@@ -304,6 +391,7 @@ impl ProcEnv for FakeBackend {
 
 impl Backend for FakeBackend {
     type Tap = FakeTap;
+    type Master = FakeMaster;
 
     fn processes(&mut self) -> Vec<ProcInfo> {
         self.procs
@@ -345,7 +433,7 @@ impl Backend for FakeBackend {
         Some("system-icon".into())
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<FakeTap, String> {
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>, feed: &Arc<Feed>) -> Result<FakeTap, String> {
         *self.attempts.entry(key.to_string()).or_default() += 1;
         if self.fail_all || self.failing.contains(key) {
             return Err("Absicht: Test-Fehler".into());
@@ -362,8 +450,36 @@ impl Backend for FakeBackend {
             gain: AtomicU32::new(gain.to_bits()),
             live: self.live.clone(),
             chain: chain.clone(),
+            feed: feed.clone(),
             silence_ms: AtomicU64::new(0),
         })
+    }
+
+    fn create_master(&mut self, s: MasterSetup) -> Result<FakeMaster, String> {
+        *self.attempts.entry(MASTER_KEY.to_string()).or_default() += 1;
+        if self.fail_all || self.failing.contains(MASTER_KEY) {
+            return Err("Absicht: Test-Fehler".into());
+        }
+        s.chain.set_sample_rate(if s.output_uid == "Kopfhörer" { 44_100.0 } else { 48_000.0 });
+        self.live_masters.fetch_add(1, Ordering::SeqCst);
+        let m = FakeMaster {
+            excluded: s.exclude.to_vec(),
+            output_uid: s.output_uid.to_string(),
+            chain: s.chain.clone(),
+            bus: s.bus.clone(),
+            rigid: self.rigid_master,
+            dead: self.dead_master,
+            rests: 0,
+            live: self.live_masters.clone(),
+        };
+        if !s.wait {
+            m.render(&[0.0; 2]); // läuft sofort los
+        }
+        Ok(m)
+    }
+
+    fn playing_elsewhere(&mut self, _output_uid: &str) -> Vec<u32> {
+        self.elsewhere.clone()
     }
 
     fn plugins(&mut self) -> Vec<PluginInfo> {
@@ -603,6 +719,15 @@ impl World {
         }
     }
 
+    /// Wie [`World::key`], aber eine Nummer mehr als Plätze steht für den Master (nur er
+    /// hat Plugins, ohne eine App zu sein).
+    fn fx_key(&self, s: u8) -> String {
+        match s % (self.slots + 1) {
+            s if s == self.slots => MASTER_KEY.to_string(),
+            s => Self::key(s),
+        }
+    }
+
     pub fn apply(&mut self, op: Op) -> Result<(), String> {
         match op {
             Op::Launch(s) => {
@@ -667,7 +792,7 @@ impl World {
                 }
             }
             Op::Break(s, on) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 let failing = &mut self.mixer.backend_mut().failing;
                 if on {
                     failing.insert(key);
@@ -681,8 +806,15 @@ impl World {
                 let loads = self.mixer.backend().loads.len();
                 self.mixer.backend_mut().advance(Duration::from_secs(secs.clamp(1, 60) as u64));
                 self.mixer.refresh();
+                // Spielt etwas, läuft die Umleitung am Master los (wie Core Audio es tut).
+                if let Some(master) = self.mixer.master()
+                    && self.mixer.groups().iter().any(|g| g.running_output)
+                {
+                    master.render(&[0.0; 2]);
+                }
                 let new = self.mixer.backend().total_attempts() - before;
-                if new as usize > MAX_NEW_TAPS_PER_REFRESH {
+                // Dazu die am Master: neu gebaut höchstens nach jeder Änderung einer Umleitung.
+                if new as usize > 2 * MAX_NEW_TAPS_PER_REFRESH + 1 {
                     return Err(format!("{new} neue Umleitungen in einem Durchgang"));
                 }
                 let new = self.mixer.backend().loads.len() - loads;
@@ -692,12 +824,12 @@ impl World {
                 self.check_fresh()?;
             }
             Op::AddFx(s, p) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 let id = Self::plugin_id(p);
                 let had = self.mixer.store().fx().app(&key).map_or(0, |a| a.chain.len());
                 let installed = self.mixer.backend().plugins.iter().any(|x| x.id == id);
                 let added = self.mixer.add_plugin(&key, &id);
-                let allowed = self.mixer.store().fx().remember || self.mixer.groups().iter().any(|g| g.key == key);
+                let allowed = key == MASTER_KEY || self.mixer.store().fx().remember || self.mixer.groups().iter().any(|g| g.key == key);
                 if added && (!installed || !allowed || had >= MAX_SLOTS) {
                     return Err(format!("{key}: {id} hinzugefügt, obwohl nicht erlaubt"));
                 }
@@ -706,7 +838,7 @@ impl World {
                 }
             }
             Op::RemoveFx(s, p) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 let id = Self::plugin_id(p);
                 self.mixer.remove_plugin(&key, &id);
                 if self.mixer.loaded_plugins(&key).contains(&id.as_str()) {
@@ -714,12 +846,12 @@ impl World {
                 }
             }
             Op::FxOn(s, b) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 self.mixer.set_plugin_on(&key, &Self::plugin_id(b >> 1), b & 1 == 1);
                 self.mixer.set_plugins_open(&key, b & 2 == 2);
             }
             Op::MoveFx(s, b) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 let (id, to) = (Self::plugin_id(b & 7), usize::from(b >> 3));
                 let ids = |m: &Mixer<FakeBackend>| m.store().fx().app(&key).map(|a| a.chain.iter().map(|s| s.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
                 let before = ids(&self.mixer);
@@ -736,7 +868,7 @@ impl World {
                 }
             }
             Op::OpenFx(s, p) => {
-                let key = Self::key(self.slot(s));
+                let key = self.fx_key(s);
                 let id = Self::plugin_id(p);
                 let windows = self.mixer.backend().windows.lock().unwrap().len();
                 let opened = self.mixer.open_plugin(&key, &id).is_ok();
@@ -854,6 +986,32 @@ impl World {
         if b.live_plugins() != m.loaded_plugin_count() {
             return Err(format!("Leck: {} Plugins geladen, Mixer kennt {}", b.live_plugins(), m.loaded_plugin_count()));
         }
+        if b.live_masters() != usize::from(m.master().is_some()) {
+            return Err(format!("Leck: {} Umleitungen am Master", b.live_masters()));
+        }
+        // Eine App gibt ihren Ton genau dann an den Master weiter, wenn er auf demselben
+        // Gerät läuft, und dann lässt der Master ihre Prozesse aus (sonst käme sie doppelt).
+        for g in m.groups() {
+            let Some(t) = m.tap(&g.key) else { continue };
+            let joined = m.master().is_some_and(|x| x.output_uid() == t.output_uid());
+            if t.feed().is_on() != joined {
+                return Err(format!("{}: zum Master={} statt {joined}", g.key, t.feed().is_on()));
+            }
+            if let Some(x) = m.master()
+                && !t.objects().iter().all(|o| x.excluded().contains(o))
+            {
+                return Err(format!("{}: Ton käme am Master doppelt an", g.key));
+            }
+        }
+        if let Some(x) = m.master() {
+            let known = |o: &u32| b.elsewhere.contains(o) || m.groups().iter().any(|g| m.tap(&g.key).is_some_and(|t| t.objects().contains(o)));
+            if !x.excluded().iter().all(known) {
+                return Err(format!("Master lässt zu viel aus: {:?}", x.excluded()));
+            }
+            if !self.fx_running(MASTER_KEY) {
+                return Err("Umleitung am Master ohne Plugin".into());
+            }
+        }
         let apps = m.apps();
         let mut keys = HashSet::new();
         for (i, a) in apps.iter().enumerate() {
@@ -872,19 +1030,22 @@ impl World {
             if !(0.0..=1.0).contains(&a.volume) {
                 return Err(format!("{}: Lautstärke {} außerhalb 0..1", a.key, a.volume));
             }
-            if a.fx.len() > MAX_SLOTS || a.fx.iter().enumerate().any(|(i, f)| a.fx[..i].iter().any(|g| g.id == f.id)) {
-                return Err(format!("{}: Plugin-Liste zu lang oder doppelt", a.key));
+        }
+        let master = m.master_fx();
+        for (key, fx) in apps.iter().map(|a| (&a.key, &a.fx)).chain([(&master.key, &master.fx)]) {
+            if fx.len() > MAX_SLOTS || fx.iter().enumerate().any(|(i, f)| fx[..i].iter().any(|g| g.id == f.id)) {
+                return Err(format!("{}: Plugin-Liste zu lang oder doppelt", key));
             }
-            let loaded = m.loaded_plugins(&a.key);
+            let loaded = m.loaded_plugins(key);
             let sick = b.sick_plugins.lock().unwrap().clone();
             let scanning = b.plugin_scan().running;
-            for f in &a.fx {
+            for f in fx {
                 // Was der Mixer kennt; bei fertiger Suche genau das, was installiert ist.
                 let installed = m.knows_plugin(&f.id);
                 if !scanning && installed != b.plugins.iter().any(|p| p.id == f.id) {
                     return Err(format!(
                         "{}: Suche fertig, aber {} bekannt={installed}",
-                        a.key, f.id
+                        key, f.id
                     ));
                 }
                 let is_loaded = loaded.contains(&f.id.as_str());
@@ -895,16 +1056,16 @@ impl World {
                     FxStatus::Loading => (installed || scanning) && !is_loaded,
                 };
                 if !ok {
-                    return Err(format!("{}: {} als {:?} gemeldet", a.key, f.id, f.status));
+                    return Err(format!("{}: {} als {:?} gemeldet", key, f.id, f.status));
                 }
             }
         }
-        for g in m.groups() {
+        for key in m.groups().iter().map(|g| g.key.as_str()).chain([MASTER_KEY]) {
             // Geladen ist nur, was in der Liste steht und installiert ist, in derselben Reihenfolge.
             let chain = m
                 .store()
                 .fx()
-                .app(&g.key)
+                .app(key)
                 .map(|a| a.chain.as_slice())
                 .unwrap_or_default();
             let wanted: Vec<&str> = chain
@@ -912,9 +1073,9 @@ impl World {
                 .map(|s| s.id.as_str())
                 .filter(|id| m.knows_plugin(id))
                 .collect();
-            let loaded = m.loaded_plugins(&g.key);
+            let loaded = m.loaded_plugins(key);
             if !loaded.iter().all(|id| wanted.contains(id)) || !wanted.iter().filter(|id| loaded.contains(id)).eq(loaded.iter()) {
-                return Err(format!("{}: geladen {loaded:?}, gewünscht {wanted:?}", g.key));
+                return Err(format!("{}: geladen {loaded:?}, gewünscht {wanted:?}", key));
             }
         }
         for g in m.groups() {
@@ -928,7 +1089,7 @@ impl World {
                 }
             }
         }
-        if m.memory_footprint() > m.groups().len() + 1 {
+        if m.memory_footprint() > m.groups().len() + 2 {
             return Err(format!("Merklisten wachsen: {} bei {} Apps", m.memory_footprint(), m.groups().len()));
         }
         Ok(())
@@ -968,8 +1129,21 @@ impl World {
                 return Err(format!("{}: Umleitung, obwohl nicht nötig", g.key));
             }
         }
-        // Der Fehlerbericht nennt jede App, an der VolMix etwas ändert.
+        if let Some(x) = m.master() {
+            if x.output_uid() != m.backend().output_uid {
+                return Err(format!("Master auf {} statt {}", x.output_uid(), m.backend().output_uid));
+            }
+            if !m.chain(MASTER_KEY).is_some_and(|c| Arc::ptr_eq(c, x.chain())) {
+                return Err("Master mit fremder Plugin-Kette".into());
+            }
+        } else if self.fx_running(MASTER_KEY) && !m.is_failing(MASTER_KEY) {
+            return Err("Plugin am Master eingeschaltet, aber keine Umleitung".into());
+        }
+        // Der Fehlerbericht nennt jede App, an der VolMix etwas ändert, und den Master.
         let report = m.diagnostics();
+        if m.store().fx().app(MASTER_KEY).is_some() != report.contains(MASTER_KEY) {
+            return Err("Master fehlt im Fehlerbericht".into());
+        }
         for g in m.groups() {
             if (m.tap(&g.key).is_some() || m.store().fx().app(&g.key).is_some()) && !report.contains(&format!("({})", g.key)) {
                 return Err(format!("{}: fehlt im Fehlerbericht", g.key));
@@ -977,7 +1151,7 @@ impl World {
         }
         // Ohne „merken“ hat nur eine laufende App Plugins.
         if !m.store().fx().remember
-            && let Some(k) = m.store().fx().apps.keys().find(|k| !m.groups().iter().any(|g| &g.key == *k))
+            && let Some(k) = m.store().fx().apps.keys().find(|k| *k != MASTER_KEY && !m.groups().iter().any(|g| &g.key == *k))
         {
             return Err(format!("{k}: Plugins nach dem Beenden noch gemerkt"));
         }
@@ -1027,6 +1201,9 @@ impl World {
             self.apply(Op::Tick(1))?;
         }
         let m = &self.mixer;
+        if self.fx_running(MASTER_KEY) && m.master().is_none() {
+            return Err("Master: keine Umleitung nach der Ruhephase".into());
+        }
         for g in m.groups() {
             if self.needs_tap(g) && m.tap(&g.key).is_none() {
                 return Err(format!("{}: keine Umleitung nach der Ruhephase", g.key));
@@ -1043,7 +1220,7 @@ impl World {
     /// wenige Male versuchen (ohne Pausen wären es 120 Versuche).
     pub fn check_backoff(&mut self) -> Result<(), String> {
         self.mixer.backend_mut().fail_all = true;
-        let keys: Vec<String> = self.mixer.groups().iter().map(|g| g.key.clone()).collect();
+        let keys: Vec<String> = self.mixer.groups().iter().map(|g| g.key.clone()).chain([MASTER_KEY.to_string()]).collect();
         let before: Vec<u32> = keys.iter().map(|k| self.mixer.backend().attempts_for(k)).collect();
         for _ in 0..120 {
             self.apply(Op::Tick(1))?;
@@ -1133,6 +1310,39 @@ pub fn check_render(r: &mut ByteReader) -> Result<(), String> {
     drop(chain);
     if live.load(Ordering::SeqCst) != 0 {
         return Err("Plugins nach dem Wegwerfen der Kette noch geladen".into());
+    }
+
+    // Dasselbe am Master: eine App reicht ihre Ausgabe weiter, der Master zählt sie zu
+    // seinem Eingang dazu. Nur gültige Werte, nie lauter als beide zusammen.
+    let bus = Bus::default();
+    let feed = bus.feed();
+    bus.prepare();
+    bus.connect(vec![feed.clone()]);
+    let dry = SharedChain::default();
+    for _ in 0..1 + r.below(4) {
+        for (d, c) in &mut outputs {
+            for x in d.iter_mut() {
+                *x = if *c == 0 { 0.0 } else { 0.5 };
+            }
+        }
+        for _ in 0..r.below(3) {
+            feed.push(outputs.iter().map(|(d, c)| (d.as_slice(), *c)), route);
+        }
+        let frames = r.below(90);
+        bus.render(
+            &dry,
+            inputs.iter().map(|(d, c)| (d.as_slice(), *c)),
+            outputs.iter_mut().map(|(d, c)| (d.as_mut_slice(), *c)),
+            frames,
+            skip_in,
+            route,
+        );
+        let most = loudest + 0.5;
+        for (d, _) in &outputs {
+            if let Some(x) = d.iter().find(|x| !x.is_finite() || x.abs() > most) {
+                return Err(format!("Master: {x} ungültig oder lauter als alles zusammen ({most})"));
+            }
+        }
     }
     Ok(())
 }

@@ -104,6 +104,10 @@ How to use them:
   the eye in the app's bubble and pick a plugin. A small label shows its format (AU,
   VST3 or CLAP). Plugins the app already has are marked **already added** („schon
   drin“). An app can have up to 8 plugins.
+- **Plugins for the whole sound** (test versions, from the next version on): the Sound
+  bubble („Ton“) at the top has the same puzzle piece. Plugins you add there work on
+  everything your Mac plays on the system output, after the volumes and plugins of the
+  apps and before the overall volume. Apps on their own output device are not included.
 - **Use it:** the app's plugins are listed under its slider as **Plugins · 2**, for
   example. A click on that line collapses or expands the list, and VolMix remembers it.
   Click a plugin's name to open its window; it stays open when VolMix closes. Plugins
@@ -195,7 +199,7 @@ updates with a valid signature. You can change this in the **⋯** settings unde
 ## How it works (short version)
 
 If an app is at 100 %, not muted, on the system output and without plugins, VolMix
-doesn't touch it at all. As soon as you turn an app down, mute it, give it its own
+doesn't touch it at all (unless you add plugins for the whole sound). As soon as you turn an app down, mute it, give it its own
 device or switch on a plugin, VolMix routes the sound of exactly this app through
 itself, runs it through the plugins, lowers the volume if needed and plays it on the
 right device. When you set it back, the routing is removed again.

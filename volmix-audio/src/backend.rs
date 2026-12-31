@@ -3,11 +3,12 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use volmix_core::bus::Feed;
 use volmix_core::fx::{Loaded, PluginInfo, SharedChain, Slot};
 use volmix_core::grouping::{AppMeta, ProcEnv, ProcInfo};
-use volmix_core::mixer::{Backend, PluginScan, TapHandle};
+use volmix_core::mixer::{Backend, MasterHandle, MasterSetup, PluginScan, TapHandle};
 
-use crate::tap::AppTap;
+use crate::tap::{AppTap, MasterTap};
 use crate::{ca, clap, icon, plugin, procs, scan, system, vst3};
 
 #[derive(Default)]
@@ -34,6 +35,7 @@ impl ProcEnv for CaBackend {
 
 impl Backend for CaBackend {
     type Tap = AppTap;
+    type Master = MasterTap;
 
     fn processes(&mut self) -> Vec<ProcInfo> {
         procs::list_processes()
@@ -63,8 +65,16 @@ impl Backend for CaBackend {
         icon::system_icon_data_url()
     }
 
-    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>) -> Result<AppTap, String> {
-        AppTap::new(key, objects, gain, output_uid, chain.clone()).map_err(|e| e.to_string())
+    fn create_tap(&mut self, key: &str, objects: &[u32], gain: f32, output_uid: &str, chain: &Arc<SharedChain>, feed: &Arc<Feed>) -> Result<AppTap, String> {
+        AppTap::new(key, objects, gain, output_uid, chain.clone(), feed.clone()).map_err(|e| e.to_string())
+    }
+
+    fn create_master(&mut self, s: MasterSetup) -> Result<MasterTap, String> {
+        MasterTap::new(s.exclude, s.output_uid, s.chain, s.bus, s.wait).map_err(|e| e.to_string())
+    }
+
+    fn playing_elsewhere(&mut self, output_uid: &str) -> Vec<u32> {
+        procs::playing_elsewhere(output_uid)
     }
 
     fn plugins(&mut self) -> Vec<PluginInfo> {
@@ -108,11 +118,11 @@ impl TapHandle for AppTap {
     }
 
     fn output_uid(&self) -> &str {
-        &self.output_uid
+        AppTap::output_uid(self)
     }
 
     fn set_gain(&self, gain: f32) {
-        self.shared.set_gain(gain);
+        AppTap::set_gain(self, gain);
     }
 
     fn describe(&self) -> String {
@@ -121,5 +131,27 @@ impl TapHandle for AppTap {
 
     fn silence(&self) -> Option<std::time::Duration> {
         Some(AppTap::silence(self))
+    }
+}
+
+impl MasterHandle for MasterTap {
+    fn output_uid(&self) -> &str {
+        MasterTap::output_uid(self)
+    }
+
+    fn excluded(&self) -> &[u32] {
+        MasterTap::excluded(self)
+    }
+
+    fn set_excluded(&mut self, objects: &[u32]) -> Result<(), String> {
+        MasterTap::set_excluded(self, objects).map_err(|e| e.to_string())
+    }
+
+    fn rest(&mut self) -> Result<(), String> {
+        MasterTap::rest(self).map_err(|e| e.to_string())
+    }
+
+    fn describe(&self) -> String {
+        MasterTap::describe(self)
     }
 }

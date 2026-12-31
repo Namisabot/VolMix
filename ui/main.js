@@ -145,6 +145,8 @@ function closeDrawers() {
     r.outList.hidden = true;
     r.outBtn.classList.remove("active");
     r.outBtn.setAttribute("aria-expanded", "false");
+  }
+  for (const r of [master, ...rows.values()]) {
     r.fxPick.hidden = true;
     r.fxBtn.classList.remove("active");
     r.fxBtn.setAttribute("aria-expanded", "false");
@@ -536,6 +538,7 @@ function repaintTexts() {
   paintVersion();
   paintLogin();
   paintOutput();
+  paintMaster();
   if (upd) paintUpdate(upd);
   for (const r of rows.values()) {
     paintRow(r);
@@ -733,20 +736,7 @@ function makeRow(app) {
     fxList: el.querySelector(".fx-list"),
     fxKey: "",
   };
-  setupFxMove(r);
-  // Puzzleteil: Auswahl der aktivierten Plugins unter dem Regler auf- und zuklappen
-  r.fxBtn.addEventListener("click", () => {
-    const open = r.fxPick.hidden;
-    closeDrawers();
-    r.fxPick.hidden = !open;
-    r.fxBtn.classList.toggle("active", open);
-    r.fxBtn.setAttribute("aria-expanded", String(open));
-    if (open) {
-      paintFxPick(r);
-      loadPlugins(false).then(() => !r.fxPick.hidden && paintFxPick(r));
-    }
-    fitWindow(false);
-  });
+  setupFx(r);
   // Eigenes Ausgabegerät: Liste unter dem Regler auf- und zuklappen
   r.outBtn.addEventListener("click", () => {
     const open = r.outList.hidden;
@@ -1175,6 +1165,43 @@ function paintFx(r) {
   scheduleGlass();
 }
 
+// Puzzleteil: Auswahl der aktivierten Plugins unter dem Regler auf- und zuklappen.
+// `r` ist die Zeile einer App oder der Master (gleiche Felder: app, fxBtn, fxPick, fxList).
+function setupFx(r) {
+  setupFxMove(r);
+  r.fxBtn.addEventListener("click", () => {
+    const open = r.fxPick.hidden;
+    closeDrawers();
+    r.fxPick.hidden = !open;
+    r.fxBtn.classList.toggle("active", open);
+    r.fxBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      paintFxPick(r);
+      loadPlugins(false).then(() => !r.fxPick.hidden && paintFxPick(r));
+    }
+    fitWindow(false);
+  });
+}
+
+// ---------- Plugins am Master (Bubble „Ton“) ----------
+// Sie wirken auf alles, was über die Systemausgabe läuft. Bedienung wie bei einer App.
+const master = {
+  app: { key: "", fx: [], fx_open: false },
+  fxBtn: document.getElementById("masterFxBtn"),
+  fxPick: document.getElementById("masterFxPick"),
+  fxList: document.getElementById("masterFxList"),
+  fxKey: "",
+};
+master.fxBtn.innerHTML = ICONS.puzzlePlus;
+setupFx(master);
+function paintMaster(now) {
+  if (now && !held(now.key)) master.app = now;
+  master.fxBtn.title = t("plugins.addMaster");
+  master.fxBtn.setAttribute("aria-label", master.fxBtn.title);
+  paintFx(master);
+  if (!master.fxPick.hidden) paintFxPick(master);
+}
+
 // Reihenfolge ändern: mit gedrückter ⌘-Taste ein Plugin ziehen. Die Liste
 // ordnet sich schon beim Ziehen um; erst beim Loslassen geht die neue Stelle an VolMix.
 // Der Ton läuft von oben nach unten durch die Plugins.
@@ -1325,6 +1352,7 @@ async function refreshInner() {
   }
   paintOutput();
   if (!out.list.hidden) paintDevices();
+  paintMaster(snap.master);
 
   const seen = new Set();
   for (const app of snap.apps) {

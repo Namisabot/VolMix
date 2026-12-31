@@ -1,7 +1,7 @@
 //! Der Mixer aus volmix-core mit der echten macOS-Umgebung, dazu der Systembereich
 //! (Ausgabegerät, Gesamtlautstärke).
 
-use volmix_core::mixer::{AppInfo, HiddenApp, PluginList};
+use volmix_core::mixer::{AppInfo, HiddenApp, MasterFx, PluginList};
 use volmix_core::setting::{Output, Store};
 
 use crate::backend::CaBackend;
@@ -43,6 +43,11 @@ impl Mixer {
 
     pub fn apps(&self) -> Vec<AppInfo> {
         self.inner.apps()
+    }
+
+    /// Die Plugins am Master (wirken auf alles, was über die Systemausgabe läuft).
+    pub fn master_fx(&self) -> MasterFx {
+        self.inner.master_fx()
     }
 
     pub fn hidden_apps(&self) -> Vec<HiddenApp> {

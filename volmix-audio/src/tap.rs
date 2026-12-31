@@ -1,4 +1,5 @@
-//! Ein Process Tap + Aggregate Device + IOProc für eine App.
+//! Process Tap + Aggregate Device + IOProc: für eine App ([`AppTap`]) und für den Ton des
+//! ganzen Macs, wenn am Master Plugins laufen ([`MasterTap`]).
 
 use std::ffi::CStr;
 use std::ptr::NonNull;
@@ -14,11 +15,13 @@ use objc2_core_audio::*;
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
+use volmix_core::bus::{Bus, Feed};
 use volmix_core::device;
 use volmix_core::dsp::Route;
 use volmix_core::fx::SharedChain;
 
 use crate::ca::{self, check, CaError};
+use crate::procs;
 
 /// Zustand, den UI-Thread und Audio-Thread teilen (lock-frei).
 pub struct Shared {
@@ -60,24 +63,27 @@ type IoBlock = dyn Fn(
     NonNull<AudioTimeStamp>,
 );
 
-pub struct AppTap {
+/// Ein Process Tap, dessen Ton auf einem Gerät wieder ausgegeben wird. Der Teil, den
+/// [`AppTap`] und [`MasterTap`] gemeinsam haben. Wird beim Verwerfen abgebaut.
+struct Io {
     tap_id: AudioObjectID,
     aggregate_id: AudioObjectID,
     io_proc: AudioDeviceIOProcID,
     _block: RcBlock<IoBlock>,
-    pub shared: Arc<Shared>,
-    /// Die Prozess-Objekte, auf die dieser Tap zeigt (um Änderungen zu erkennen).
-    pub objects: Vec<AudioObjectID>,
+    shared: Arc<Shared>,
     /// UID des Ausgabegeräts, für das der Tap gebaut wurde.
-    pub output_uid: String,
+    output_uid: String,
     rate: f64,
     skip_in: usize,
     route: Route,
 }
 
-impl AppTap {
+// Die Core-Audio-IDs sind einfache Zahlen; der Block wird nur von Core Audio aufgerufen.
+unsafe impl Send for Io {}
+
+impl Io {
     /// Für den Fehlerbericht (ohne Gerätenamen und -kennungen).
-    pub fn describe(&self) -> String {
+    fn describe(&self) -> String {
         let sh = &self.shared;
         let layout = sh.layout.load(Ordering::Relaxed);
         format!(
@@ -95,14 +101,11 @@ impl AppTap {
     }
 
     /// Wie lange am Eingang schon völlige Stille ankommt.
-    pub fn silence(&self) -> Duration {
+    fn silence(&self) -> Duration {
         let frames = self.shared.silent_frames.load(Ordering::Relaxed);
         if self.rate > 0.0 { Duration::from_secs_f64(frames as f64 / self.rate) } else { Duration::ZERO }
     }
 }
-
-// Die Core-Audio-IDs sind einfache Zahlen; der Block wird nur von Core Audio aufgerufen.
-unsafe impl Send for AppTap {}
 
 fn ns(s: &CStr) -> Retained<NSString> {
     NSString::from_str(s.to_str().unwrap())
@@ -120,31 +123,45 @@ fn obj<T: objc2::Message>(r: Retained<T>) -> Retained<AnyObject> {
     unsafe { Retained::cast_unchecked(r) }
 }
 
-impl AppTap {
-    /// Umleitung für die Prozesse einer App, ausgegeben auf dem Gerät `output_uid`
-    /// (die Systemausgabe oder ein eigenes Gerät der App). Der Ton läuft durch die
-    /// Plugins in `chain`.
-    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32, output_uid: &str, chain: Arc<SharedChain>) -> Result<Self, CaError> {
+fn numbers(objects: &[AudioObjectID]) -> Retained<NSArray<NSNumber>> {
+    let nums: Vec<Retained<NSNumber>> = objects.iter().map(|&o| NSNumber::new_u32(o)).collect();
+    NSArray::from_retained_slice(&nums)
+}
+
+/// Name, Kennung und Stummschaltung: Solange der Tap gelesen wird, gibt macOS den Ton der
+/// Apps nicht mehr selbst aus.
+fn set_up(desc: &CATapDescription, name: &str) {
+    unsafe {
+        desc.setName(&NSString::from_str(&format!("VolMix {name}")));
+        desc.setUUID(&NSUUID::new());
+        desc.setPrivate(true);
+        desc.setMuteBehavior(CATapMuteBehavior::MutedWhenTapped);
+    }
+}
+
+impl Io {
+    /// Baut den Tap `desc` und startet ihn auf dem Gerät `output_uid`. Die Plugins in
+    /// `chain` werden vorher auf dessen Abtastrate eingestellt. `wait`: erst loslaufen, wenn
+    /// eine der Apps Ton ausgibt. `render` läuft im Audio-Thread.
+    fn new(
+        name: &str,
+        desc: &CATapDescription,
+        output_uid: &str,
+        wait: bool,
+        chain: &SharedChain,
+        shared: Arc<Shared>,
+        render: impl Fn(&Shared, *const AudioBufferList, *mut AudioBufferList, usize, Route) + 'static,
+    ) -> Result<Self, CaError> {
         let out_dev = ca::device_by_uid(output_uid)?;
         let output_uid = output_uid.to_string();
         // Im Eingang des Aggregate Devices stehen zuerst die Eingänge des Geräts, dann der Tap.
         let skip_in = ca::channel_count(out_dev, kAudioObjectPropertyScopeInput) as usize;
         let route = Route::from_preferred(ca::preferred_stereo(out_dev));
 
-        // 1. Tap-Beschreibung: Stereo-Mixdown aller Prozesse der App.
-        let nums: Vec<Retained<NSNumber>> = objects.iter().map(|&o| NSNumber::new_u32(o)).collect();
-        let procs = NSArray::from_retained_slice(&nums);
-        let desc = unsafe { CATapDescription::initStereoMixdownOfProcesses(CATapDescription::alloc(), &procs) };
-        unsafe {
-            desc.setName(&NSString::from_str(&format!("VolMix {app_key}")));
-            desc.setUUID(&NSUUID::new());
-            desc.setPrivate(true);
-            desc.setMuteBehavior(CATapMuteBehavior::MutedWhenTapped);
-        }
+        // 1. Der Tap.
         let tap_uuid = unsafe { desc.UUID() }.UUIDString().to_string();
-
         let mut tap_id: AudioObjectID = 0;
-        check("AudioHardwareCreateProcessTap", unsafe { AudioHardwareCreateProcessTap(Some(&desc), &mut tap_id) })?;
+        check("AudioHardwareCreateProcessTap", unsafe { AudioHardwareCreateProcessTap(Some(desc), &mut tap_id) })?;
 
         // Ab hier bei Fehlern aufräumen.
         let cleanup_tap = |e: CaError| {
@@ -160,12 +177,12 @@ impl AppTap {
             (kAudioSubTapDriftCompensationKey, obj(NSNumber::new_bool(true))),
         ]);
         let desc = dict(vec![
-            (kAudioAggregateDeviceNameKey, obj(NSString::from_str(&format!("VolMix {app_key}")))),
+            (kAudioAggregateDeviceNameKey, obj(NSString::from_str(&format!("VolMix {name}")))),
             (kAudioAggregateDeviceUIDKey, obj(agg_uid)),
             (kAudioAggregateDeviceMainSubDeviceKey, obj(NSString::from_str(&output_uid))),
             (kAudioAggregateDeviceIsPrivateKey, obj(NSNumber::new_bool(true))),
             (kAudioAggregateDeviceIsStackedKey, obj(NSNumber::new_bool(false))),
-            (kAudioAggregateDeviceTapAutoStartKey, obj(NSNumber::new_bool(true))),
+            (kAudioAggregateDeviceTapAutoStartKey, obj(NSNumber::new_bool(wait))),
             (kAudioAggregateDeviceSubDeviceListKey, obj(NSArray::from_retained_slice(&[sub]))),
             (kAudioAggregateDeviceTapListKey, obj(NSArray::from_retained_slice(&[tap]))),
         ]);
@@ -189,8 +206,7 @@ impl AppTap {
             .unwrap_or(48_000.0);
         chain.set_sample_rate(rate);
 
-        // 4. IOProc: Tap lesen, durch die Plugins schicken, Lautstärke anwenden, ausgeben.
-        let shared = Shared::new(gain);
+        // 4. IOProc: Tap lesen, durch die Plugins schicken, ausgeben.
         let sh = shared.clone();
         let block = RcBlock::new(
             move |_now: NonNull<AudioTimeStamp>,
@@ -198,7 +214,7 @@ impl AppTap {
                   _in_time: NonNull<AudioTimeStamp>,
                   output: NonNull<AudioBufferList>,
                   _out_time: NonNull<AudioTimeStamp>| {
-                unsafe { process(&sh, &chain, input.as_ptr(), output.as_ptr(), skip_in, route) };
+                render(&sh, input.as_ptr(), output.as_ptr(), skip_in, route);
             },
         );
         let mut io_proc: AudioDeviceIOProcID = None;
@@ -212,15 +228,7 @@ impl AppTap {
         })
         .map_err(cleanup_all)?;
 
-        // Frisch erzeugte Aggregate Devices sind manchmal noch nicht bereit.
-        let mut last = 0;
-        for _ in 0..20 {
-            last = unsafe { AudioDeviceStart(aggregate_id, io_proc) };
-            if last == 0 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        let last = start(aggregate_id, io_proc);
         if last != 0 {
             unsafe { AudioDeviceDestroyIOProcID(aggregate_id, io_proc) };
             return Err(cleanup_all(CaError { what: "AudioDeviceStart", status: last }));
@@ -232,7 +240,6 @@ impl AppTap {
             io_proc,
             _block: block,
             shared,
-            objects: objects.to_vec(),
             output_uid,
             rate,
             skip_in,
@@ -241,7 +248,20 @@ impl AppTap {
     }
 }
 
-impl Drop for AppTap {
+/// IOProc starten. Frisch erzeugte Aggregate Devices sind manchmal noch nicht bereit.
+fn start(aggregate_id: AudioObjectID, io_proc: AudioDeviceIOProcID) -> ca::OSStatus {
+    let mut last = 0;
+    for _ in 0..20 {
+        last = unsafe { AudioDeviceStart(aggregate_id, io_proc) };
+        if last == 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    last
+}
+
+impl Drop for Io {
     fn drop(&mut self) {
         unsafe {
             AudioDeviceStop(self.aggregate_id, self.io_proc);
@@ -250,6 +270,124 @@ impl Drop for AppTap {
             AudioHardwareDestroyProcessTap(self.tap_id);
         }
     }
+}
+
+/// Die Umleitung einer App.
+pub struct AppTap {
+    io: Io,
+    /// Die Prozess-Objekte, auf die dieser Tap zeigt (um Änderungen zu erkennen).
+    pub objects: Vec<AudioObjectID>,
+}
+
+impl AppTap {
+    /// Umleitung für die Prozesse einer App, ausgegeben auf dem Gerät `output_uid`
+    /// (die Systemausgabe oder ein eigenes Gerät der App). Der Ton läuft durch die
+    /// Plugins in `chain`. Laufen am Master Plugins, geht er danach über `feed` dorthin.
+    pub fn new(app_key: &str, objects: &[AudioObjectID], gain: f32, output_uid: &str, chain: Arc<SharedChain>, feed: Arc<Feed>) -> Result<Self, CaError> {
+        // Stereo-Mixdown aller Prozesse der App.
+        let desc = unsafe { CATapDescription::initStereoMixdownOfProcesses(CATapDescription::alloc(), &numbers(objects)) };
+        set_up(&desc, app_key);
+        let sound = chain.clone();
+        let io = Io::new(app_key, &desc, output_uid, true, &chain, Shared::new(gain), move |sh, input, output, skip_in, route| unsafe {
+            process(sh, &sound, &feed, input, output, skip_in, route);
+        })?;
+        Ok(Self { io, objects: objects.to_vec() })
+    }
+
+    pub fn output_uid(&self) -> &str {
+        &self.io.output_uid
+    }
+
+    pub fn set_gain(&self, gain: f32) {
+        self.io.shared.set_gain(gain);
+    }
+
+    pub fn describe(&self) -> String {
+        self.io.describe()
+    }
+
+    pub fn silence(&self) -> Duration {
+        self.io.silence()
+    }
+}
+
+/// Die Umleitung am Master: der Ton des ganzen Macs außer VolMix selbst und den Prozessen
+/// in `excluded`, dazu der Ton der Apps mit eigener Umleitung (über `bus`).
+pub struct MasterTap {
+    io: Io,
+    desc: Retained<CATapDescription>,
+    /// VolMix selbst. Muss immer ausgelassen werden, sonst hört es seine eigene Ausgabe.
+    own: AudioObjectID,
+    excluded: Vec<AudioObjectID>,
+    bus: Arc<Bus>,
+}
+
+// Die Beschreibung wird nur unter der Sperre des Mixers benutzt.
+unsafe impl Send for MasterTap {}
+
+impl MasterTap {
+    pub fn new(exclude: &[AudioObjectID], output_uid: &str, chain: &Arc<SharedChain>, bus: &Arc<Bus>, wait: bool) -> Result<Self, CaError> {
+        let own = procs::own_object()?;
+        let desc = unsafe { CATapDescription::initStereoGlobalTapButExcludeProcesses(CATapDescription::alloc(), &numbers(&with_own(own, exclude))) };
+        set_up(&desc, "Master");
+        let (sound, sum) = (chain.clone(), bus.clone());
+        let io = Io::new("Master", &desc, output_uid, wait, chain, Shared::new(1.0), move |sh, input, output, skip_in, route| unsafe {
+            measure(sh, input);
+            sum.render(&sound, inputs(input), outputs(output), frames(output), skip_in, route);
+        })?;
+        Ok(Self { io, desc, own, excluded: exclude.to_vec(), bus: bus.clone() })
+    }
+
+    pub fn output_uid(&self) -> &str {
+        &self.io.output_uid
+    }
+
+    pub fn excluded(&self) -> &[AudioObjectID] {
+        &self.excluded
+    }
+
+    pub fn describe(&self) -> String {
+        self.io.describe()
+    }
+
+    /// Andere Prozesse auslassen, während der Ton weiterläuft. Danach nachsehen, ob es
+    /// auch angekommen ist.
+    pub fn set_excluded(&mut self, exclude: &[AudioObjectID]) -> Result<(), CaError> {
+        let all = with_own(self.own, exclude);
+        unsafe { self.desc.setProcesses(&numbers(&all)) };
+        // Wie bei jedem Objekt in Core Audio: ein Zeiger auf den Objekt-Zeiger.
+        let ptr: *const CATapDescription = Retained::as_ptr(&self.desc);
+        ca::set_el(self.io.tap_id, kAudioTapPropertyDescription, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain, ptr)?;
+        let now: *mut CATapDescription = ca::get(self.io.tap_id, kAudioTapPropertyDescription, kAudioObjectPropertyScopeGlobal)?;
+        // Gelesene Objekte gehören dem Aufrufer (+1).
+        let Some(now) = (unsafe { Retained::from_raw(now) }) else {
+            return Err(CaError { what: "kAudioTapPropertyDescription", status: kAudioHardwareUnspecifiedError as ca::OSStatus });
+        };
+        let mut set: Vec<AudioObjectID> = unsafe { now.processes() }.iter().map(|n| n.as_u32()).collect();
+        set.sort_unstable();
+        if set != all {
+            return Err(CaError { what: "kAudioTapPropertyDescription (processes)", status: kAudioHardwareIllegalOperationError as ca::OSStatus });
+        }
+        self.excluded = exclude.to_vec();
+        Ok(())
+    }
+
+    /// Anhalten und gleich wieder scharf stellen: Core Audio wartet dann auf den nächsten
+    /// Ton (`kAudioAggregateDeviceTapAutoStartKey`). Liefe sie weiter, hielte sie den Mac wach.
+    pub fn rest(&mut self) -> Result<(), CaError> {
+        let io = &self.io;
+        check("AudioDeviceStop", unsafe { AudioDeviceStop(io.aggregate_id, io.io_proc) })?;
+        self.bus.stopped();
+        check("AudioDeviceStart", start(io.aggregate_id, io.io_proc))
+    }
+}
+
+/// Aufsteigend sortiert, ohne Doppelte.
+fn with_own(own: AudioObjectID, exclude: &[AudioObjectID]) -> Vec<AudioObjectID> {
+    let mut all: Vec<AudioObjectID> = exclude.iter().copied().chain([own]).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 /// Die Puffer einer AudioBufferList (leer bei Null-Zeiger).
@@ -271,23 +409,47 @@ fn samples_ptr(b: &AudioBuffer) -> Option<(*mut f32, usize)> {
     (!ptr.is_null() && ptr.is_aligned()).then_some((ptr, b.mDataByteSize as usize / size_of::<f32>()))
 }
 
-/// Echtzeit-Verarbeitung: keine Speicher-Anforderung, kein Warten. Die Rechnung selbst
-/// steckt in `volmix_core::dsp` und `volmix_core::fx` (dort getestet).
-unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
-    let target = f32::from_bits(sh.target.load(Ordering::Relaxed));
-    let start = f32::from_bits(sh.current.load(Ordering::Relaxed));
-    // Für den Fehlerbericht: Was kommt an, und wie laut?
-    let (mut channels, mut frames, mut peak) = (0u32, 0u32, 0f32);
-    let ins = unsafe { buffers(input) };
-    for b in ins {
-        channels += b.mNumberChannels;
-        if let Some((p, n)) = samples_ptr(b) {
-            let data = unsafe { std::slice::from_raw_parts(p, n) };
-            frames = frames.max((n / (b.mNumberChannels.max(1) as usize)) as u32);
-            peak = data.iter().fold(peak, |m, x| if x.is_finite() { m.max(x.abs()) } else { m });
-        }
+/// Eingangspuffer als (Daten, Kanalzahl).
+unsafe fn inputs<'a>(list: *const AudioBufferList) -> impl Iterator<Item = (&'a [f32], usize)> + Clone {
+    unsafe { buffers(list) }.iter().map(|b| {
+        let data: &[f32] = match samples_ptr(b) {
+            Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },
+            None => &[],
+        };
+        (data, b.mNumberChannels as usize)
+    })
+}
+
+/// Ausgabepuffer als (Daten, Kanalzahl). Nur einmal zur selben Zeit benutzen.
+unsafe fn outputs<'a>(list: *mut AudioBufferList) -> impl Iterator<Item = (&'a mut [f32], usize)> {
+    unsafe { buffers(list) }.iter().map(|b| {
+        let data: &mut [f32] = match samples_ptr(b) {
+            Some((p, n)) => unsafe { std::slice::from_raw_parts_mut(p, n) },
+            None => &mut [],
+        };
+        (data, b.mNumberChannels as usize)
+    })
+}
+
+/// Länge eines Durchgangs in Frames.
+unsafe fn frames(list: *const AudioBufferList) -> usize {
+    unsafe { buffers(list) }
+        .iter()
+        .filter_map(|b| samples_ptr(b).map(|(_, n)| n / (b.mNumberChannels.max(1) as usize)))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Für den Fehlerbericht: Was kommt an, und wie laut?
+unsafe fn measure(sh: &Shared, input: *const AudioBufferList) {
+    let (mut buffers, mut channels, mut frames, mut peak) = (0u32, 0u32, 0u32, 0f32);
+    for (data, ch) in unsafe { inputs(input) } {
+        buffers += 1;
+        channels += ch as u32;
+        frames = frames.max((data.len() / ch.max(1)) as u32);
+        peak = data.iter().fold(peak, |m, x| if x.is_finite() { m.max(x.abs()) } else { m });
     }
-    sh.layout.store(((ins.len() as u32).min(0xffff) << 16) | channels.min(0xffff), Ordering::Relaxed);
+    sh.layout.store((buffers.min(0xffff) << 16) | channels.min(0xffff), Ordering::Relaxed);
     sh.frames.store(frames, Ordering::Relaxed);
     sh.peak.store(peak.to_bits(), Ordering::Relaxed);
     if frames > 0 {
@@ -297,20 +459,18 @@ unsafe fn process(sh: &Shared, chain: &SharedChain, input: *const AudioBufferLis
             sh.silent_frames.store(0, Ordering::Relaxed);
         }
     }
-    let inputs = unsafe { buffers(input) }.iter().map(|b| {
-        let data: &[f32] = match samples_ptr(b) {
-            Some((p, n)) => unsafe { std::slice::from_raw_parts(p, n) },
-            None => &[],
-        };
-        (data, b.mNumberChannels as usize)
-    });
-    let outputs = unsafe { buffers(output) }.iter().map(|b| {
-        let data: &mut [f32] = match samples_ptr(b) {
-            Some((p, n)) => unsafe { std::slice::from_raw_parts_mut(p, n) },
-            None => &mut [],
-        };
-        (data, b.mNumberChannels as usize)
-    });
-    let end = chain.render_all(inputs, outputs, skip_in, route, start, target);
+}
+
+/// Echtzeit-Verarbeitung einer App: keine Speicher-Anforderung, kein Warten. Die Rechnung
+/// selbst steckt in `volmix_core::dsp`, `fx` und `bus` (dort getestet).
+unsafe fn process(sh: &Shared, chain: &SharedChain, feed: &Feed, input: *const AudioBufferList, output: *mut AudioBufferList, skip_in: usize, route: Route) {
+    let target = f32::from_bits(sh.target.load(Ordering::Relaxed));
+    let start = f32::from_bits(sh.current.load(Ordering::Relaxed));
+    unsafe { measure(sh, input) };
+    let end = chain.render_all(unsafe { inputs(input) }, unsafe { outputs(output) }, skip_in, route, start, target);
     sh.current.store(end.to_bits(), Ordering::Relaxed);
+    // Laufen am Master Plugins, gibt er den Ton aus; hier bleibt es dann still.
+    if feed.active() && feed.push(unsafe { inputs(output) }, route) {
+        unsafe { outputs(output) }.for_each(|(data, _)| data.fill(0.0));
+    }
 }
