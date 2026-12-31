@@ -16,9 +16,6 @@ style of macOS Tahoe:
   own output device and effects (plugins), even before it plays any sound. Apps that are playing sound are listed first when you open VolMix.
   The small arrow at the bottom of the Sound bubble shows and hides the list.
 
-If you like, VolMix also draws pictures that move with the sound onto your desktop
-(see [Visualizer](#visualizer-moving-pictures-on-the-desktop)).
-
 Settings are saved per app and applied automatically as soon as the app plays sound,
 also after a restart. The **⋯** button in the Sound bubble opens the settings. Under
 **App settings** („App-Einstellungen“) you choose, among other things, whether VolMix
@@ -128,63 +125,6 @@ How to use them:
 - If you use the same plugin as Audio Unit and as VST3 or CLAP, the formats are
   separate entries: settings you make in one don't carry over to the other.
 
-## Visualizer (moving pictures on the desktop)
-
-New after version 0.8.1. VolMix can draw pictures that move with the sound onto your
-desktop: behind all windows and behind the desktop icons, in place of the wallpaper.
-The pictures are MilkDrop presets, small programs that turn sound into colors and
-shapes.
-
-- **Switch it on:** click **⋯** in the Sound bubble, expand **Visualizer** and switch
-  on **Show on the desktop** („Auf dem Desktop anzeigen“). The picture fades in while
-  sound plays and fades out again after a few seconds of silence, so it costs nothing
-  while your Mac is quiet. It also pauses when windows cover the whole desktop.
-- **Which sound moves the picture:** everything that plays on your Mac, the way VolMix
-  plays it: an app you turned down or muted in VolMix moves the picture less or not at
-  all. To let only one app move the picture, add the plugin **VolMix Visualizer** to
-  that app with the puzzle piece (see [Plugins](#plugins-effects-per-app)); it is
-  always in the list under **CLAP** and leaves the sound unchanged. While at least one
-  app has it, only the sound of these apps counts.
-- **Arrows in the Sound bubble:** while the Visualizer is on, three small buttons
-  appear at the top of the Sound bubble: **previous preset**, **auto** and **next
-  preset**. With **auto** on, presets change by themselves; click it to keep the
-  current one. The name of the current preset is shown in the settings.
-- **Change after** („Wechsel nach“) sets how many seconds a preset stays, and **Blend**
-  („Überblenden“) how long one preset blends into the next.
-- **Frame rate** („Bildrate“) is 30 frames a second at first. **Full resolution**
-  („Volle Auflösung“) draws every pixel of the screen; when it is off, the picture is
-  at most 1280 pixels wide and is enlarged, which looks nearly the same and needs much
-  less power. **Energy saver** („Sparmodus“) draws 15 frames a second at half the
-  resolution. **Show frame rate** („Bildrate anzeigen“) shows the measured rate next to
-  the preset's name.
-- **Also on battery** („Auch im Akkubetrieb“), default off: without it the Visualizer
-  rests while your Mac runs on battery.
-- **Picture delay** („Bild verzögern“) lets the picture wait for the sound, for outputs
-  you hear a little late, such as Bluetooth headphones.
-- **Screen** („Bildschirm“): with more than one display, choose the one that shows the
-  picture.
-- **Presets:** 24 presets come with VolMix. **Large collection** („Große Sammlung“)
-  offers more than 9,000 more as one download of about 31 MB: click **Look for it**
-  („Nachsehen“), then **Download** („Laden“). VolMix only goes online for this when you
-  click, checks the file after the download and reads the presets straight from it.
-  With **Look for a newer collection** („Neuere Sammlung suchen“) on, VolMix looks at
-  most once a day, when you open the settings, and offers **Update** („Aktualisieren“);
-  it never downloads by itself.
-- **Your own preset folders** („Eigene Preset-Ordner“): **Add folder …** („Ordner
-  hinzufügen …“) adds a folder with MilkDrop presets (`.milk`) or ZIP files of presets,
-  **×** removes it again.
-- While the Visualizer is on, VolMix listens to the sound of your Mac, so macOS shows
-  its sign for system audio recording the whole time and asks for the permission once
-  (see above). Nothing is recorded or saved. The picture is drawn by a small helper of
-  VolMix's own; if it stops, VolMix starts it again.
-
-The Visualizer is drawn by [lactea](https://github.com/FionaPreroll/lactea), a MilkDrop
-engine written in Rust, and how it lives on the desktop (the window behind the icons,
-the preset collection, the settings) is taken from
-[infrasonic](https://github.com/FionaPreroll/infrasonic), with the kind permission of
-its author. The presets come from the "Cream of the Crop" collection of the
-[projectM](https://github.com/projectM-visualizer/presets-cream-of-the-crop) project.
-
 ## Changing the look
 
 New in version 0.6.0. The settings open as their own bubble to the left of the Sound
@@ -205,8 +145,8 @@ bubble, so you see every change right away.
   and on. When it is off, you only see the sliders, icons and text, with a soft shadow
   so they stay readable on any background.
 - **Expandable sections:** from version 0.7.0 the settings are grouped into
-  **App settings**, **Updates**, **Appearance**, **Plugins** (from 0.8.0),
-  **Visualizer** and **Hidden apps**. A click on a title
+  **App settings**, **Updates**, **Appearance**, **Plugins** (from 0.8.0) and
+  **Hidden apps**. A click on a title
   expands or collapses it. At first only **Updates** is open, and VolMix remembers how
   you left them. **Quit VolMix** always stays at the bottom.
 
@@ -215,8 +155,8 @@ bubble, so you see every change right away.
 If something doesn't work, click **Export bug report** („Fehlerbericht exportieren“) in
 the **⋯** settings, right above **Quit VolMix**. VolMix saves a text file and shows it in
 the Finder, ready to attach to a message or an issue. It lists the version of VolMix and
-macOS, the settings (also the Visualizer's, without folder or screen names), the apps
-VolMix changes (volume, output, plugins and whether they work) and the recent log, with the names of these apps and of the plugins you use. Your
+macOS, the settings, the apps VolMix changes (volume, output, plugins and whether they
+work) and the recent log, with the names of these apps and of the plugins you use. Your
 user folder is shown as `~`; other folders, for example your own plugin folders, keep
 their names. Device names and messages that plugins write themselves are left out, and
 nothing is sent anywhere by itself.
@@ -265,9 +205,7 @@ it are hidden apps in `hidden.json`, the output device per app in `outputs.json`
 the plugins per app and their settings in `plugins.json` (from 0.8.0; from 0.8.1 also
 your own plugin folders), the result of the plugin search in
 `~/Library/Caches/VolMix/plugin-scan.json` (from 0.8.1, safe to delete),
-the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0),
-the Visualizer's settings in `visualizer.json` and its large preset collection in the
-folder `visualizer` (safe to delete, VolMix offers the download again)
+the look and the language in `view.json` (from 0.6.0), the update settings in `update.json` (from 0.6.0)
 and other settings in `settings.json`. Starting
 at login uses the login items of macOS (System Settings → General → Login Items).
 From 0.8.0, VolMix keeps a short log in `~/Library/Logs/VolMix/volmix.log` (at most

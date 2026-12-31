@@ -77,9 +77,6 @@ jobs:
       - name: Mac-Teile testen (volmix-audio, ohne Ton und Plugins)
         run: cargo test -p volmix-audio --lib
 
-      - name: Visualizer testen (zeichnen mit Metal, CLAP-Plugin)
-        run: cargo test -p volmix-visualizer -p volmix-visualizer-clap
-
       - name: Tauri-Kommandozeile installieren (fertig gebaut über npm)
         run: npm install --global --ignore-scripts "@tauri-apps/cli@${TAURI_CLI_VERSION}"
 
@@ -214,48 +211,6 @@ jobs:
             cat starttest.log
             exit 1
           fi
-
-      # Der Visualizer in der fertigen App: Steckt sein CLAP-Plugin im Bundle und findet die
-      # Plugin-Suche es? Zeichnet das Hilfsprogramm (eigener Prozess, Fenster auf dem
-      # Desktop)? Es bekommt dieselben Zeilen wie von VolMix und läuft 8 Sekunden.
-      - name: Visualizer prüfen (Plugin im Bundle, Hilfsprogramm zeichnet)
-        timeout-minutes: 3
-        run: |
-          APP="target/release/bundle/macos/VolMix.app"
-          EXE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
-          CLAP="$APP/Contents/Resources/CLAP/VolMix Visualizer.clap"
-          if [[ ! -d "$CLAP" ]]; then
-            echo "::error::Das Visualizer-Plugin fehlt im App-Bundle."
-            exit 1
-          fi
-          found=$("$EXE" --volmix-scan clap "$CLAP" 2>&1 || true)
-          if ! grep -q 'clap:com.namisabot.volmix.visualizer' <<< "$found"; then
-            echo "::error::Die Plugin-Suche findet das Visualizer-Plugin nicht."
-            echo "$found"
-            exit 1
-          fi
-          code=0
-          {
-            echo '{"cmd":"draw","auto":true,"seconds":30,"blend":25,"fps":30,"max_side":1280,"half":false,"delay_ms":0,"battery":true,"screen":""}'
-            echo '{"cmd":"sources","collection":null,"folders":[]}'
-            sleep 8
-            echo '{"cmd":"quit"}'
-          } | "$EXE" --volmix-visualizer > visualizer.out 2> visualizer.log || code=$?
-          echo "Ende mit $code"; cat visualizer.log; cat visualizer.out
-          if [[ "$code" != 0 ]] || grep -q '"error":"' visualizer.out || ! grep -q '"preset":"[^"]' visualizer.out; then
-            echo "::error::Das Hilfsprogramm des Visualizers zeichnet nicht."
-            exit 1
-          fi
-          FPS=$(grep -o '"fps":[0-9.]*' visualizer.out | cut -d: -f2 | sort -n | tail -n 1)
-          if ! awk -v fps="${FPS:-0}" 'BEGIN { exit !(fps > 0) }'; then
-            echo "::warning::Das Hilfsprogramm des Visualizers lief, hat aber kein Bild gemeldet (Fenster verdeckt?)."
-          fi
-          {
-            echo "### Visualizer: Plugin im Bundle gefunden, Hilfsprogramm läuft (höchstens ${FPS:-0} Bilder pro Sekunde gemeldet)"
-            echo '```'
-            grep 'drawing' visualizer.log || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Plugin-Prüfung (alle Audio Units von macOS laden, Fenster und Ton prüfen)
         # Nur zur Information: Ein Plugin, das hier hängt oder abstürzt, hält den Bau nicht auf.
