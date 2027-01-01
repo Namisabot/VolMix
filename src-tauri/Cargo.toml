@@ -1,6 +1,6 @@
 [package]
 name = "volmix"
-version = "0.8.1"
+version = "0.8.2"
 description = "Lautstärkemixer pro App für macOS"
 edition = "2021"
 
