@@ -104,8 +104,8 @@ How to use them:
   the eye in the app's bubble and pick a plugin. A small label shows its format (AU,
   VST3 or CLAP). Plugins the app already has are marked **already added** („schon
   drin“). An app can have up to 8 plugins.
-- **Plugins for the whole sound** (test versions, from the next version on): the Sound
-  bubble („Ton“) at the top has the same puzzle piece. Plugins you add there work on
+- **Plugins for the whole sound** (from 0.8.2): the Sound bubble („Ton“) at the top has
+  the same puzzle piece. Plugins you add there work on
   everything your Mac plays on the system output, after the volumes and plugins of the
   apps and before the overall volume. Apps on their own output device are not included.
 - **Use it:** the app's plugins are listed under its slider as **Plugins · 2**, for
